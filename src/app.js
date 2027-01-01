@@ -6,6 +6,7 @@ import { store } from './store.js';
 import { RailEngine } from './railEngine.js';
 import { JapanMapEngine } from './mapEngine.js';
 import { DrawerController } from './drawer.js';
+import { searchTrainServices } from './trainNames.js';
 import {
   getSyncConfig,
   saveSyncConfig,
@@ -323,6 +324,26 @@ class TabiLogApp {
           });
           if (++muniCount >= 7) break;
         }
+      }
+
+      // 2.5 English/Chinese/Japanese Train Services (Shinkansen & Limited Express -> auto Japanese name + route)
+      const trainHits = searchTrainServices(raw, { onlyCrossLine: true, limit: 5 });
+      for (const h of trainHits) {
+        results.push({
+          kind: 'train',
+          title: `${h.jpRouteTitle}${h.num ? ` ${h.num}号` : ''}`,
+          sub: `${h.primaryEn} · ${h.train.zh} · ${h.train.stops[0]} → ${h.train.stops[h.train.stops.length - 1]}`,
+          badge: h.train.kind === 'shinkansen' ? '添加新干线' : '添加特急',
+          action: () => this.drawer.openAddDrawer('railway', null, {
+            mode: 'crossline',
+            lineName: h.jpRouteTitle,
+            trainName: h.jpTrainName,
+            stops: h.train.stops.slice(),
+            operator: h.train.operator,
+            category: h.train.kind === 'shinkansen' ? 'shinkansen' : 'limited_express',
+            avoidShinkansen: h.train.avoidShinkansen !== false
+          })
+        });
       }
 
       // 3. 596 Japanese Railway Lines

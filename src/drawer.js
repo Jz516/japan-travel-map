@@ -6,7 +6,7 @@
 
 import { store, savePhotoLocal } from './store.js';
 import { resolvePhotoUrl } from './githubSync.js';
-import { LIMITED_EXPRESS_PRESETS } from './railEngine.js';
+import { searchTrainServices } from './trainNames.js';
 import {
   normalizeQuery,
   escapeHtml,
@@ -158,10 +158,20 @@ export class DrawerController {
     let manualCoords = editing?.customCoords ? editing.customCoords.map((p) => p.slice()) : [];
     let crossStops = editing?.stops?.length >= 2
       ? editing.stops.slice()
-      : ['', ''];
-    let crossAvoidShinkansen = editing?.avoidShinkansen !== false;
+      : preset?.stops?.length >= 2
+        ? preset.stops.slice()
+        : ['', ''];
+    let crossAvoidShinkansen = editing
+      ? editing.avoidShinkansen !== false
+      : preset?.avoidShinkansen !== undefined
+        ? preset.avoidShinkansen
+        : true;
+    let crossOperator = editing?.operator || preset?.operator || '';
+    let crossCategory = editing?.category || preset?.category || 'limited_express';
     let crossTraversedLines = editing?.traversedLines || [];
     let resolvedKm = editing?.km || 0;
+    const initCrossName = editing?.mode === 'crossline' ? (editing.lineName || '') : (preset?.lineName || '');
+    const initTrainName = editing?.trainName || preset?.trainName || '';
 
     host.innerHTML = `
       <form id="rail-form" class="form-stack">
@@ -200,16 +210,14 @@ export class DrawerController {
         <!-- Mode B: Cross-Line Limited Express / Multi-Line Through Service -->
         <div id="rail-crossline-section" class="form-stack ${mode === 'crossline' ? '' : 'hidden'}">
           <div class="form-group">
-            <label>热门特急一键模板（选填，也可直接在下方自由选站）</label>
-            <select id="rail-le-preset" class="select-input">
-              <option value="">— 选择经典日本跨线特急快速填充 —</option>
-              ${LIMITED_EXPRESS_PRESETS.map((p, i) => `<option value="${i}">${escapeHtml(p.name)}（${escapeHtml(p.stops[0])} → ${escapeHtml(p.stops[p.stops.length - 1])}）</option>`).join('')}
-            </select>
+            <label>英文 / 中文 / 日文车名快查（自动转为日文并填入路线）</label>
+            <input id="rail-le-search" type="text" class="text-input" autocomplete="off" placeholder="如：Thunderbird / Hida 5 / Yufuin / Odoriko / Hinotori / Nozomi..." />
+            <div id="rail-le-picker" class="picker-list hidden"></div>
           </div>
 
           <div class="form-group">
-            <label>特急 / 路线名称</label>
-            <input id="rail-cross-name" type="text" class="text-input" placeholder="如：特急 踊り子 / 特急 ひだ / 特急 サンダーバード" value="${escapeHtml(editing?.mode === 'crossline' ? (editing.lineName || '') : '')}" />
+            <label>特急 / 路线日文名称</label>
+            <input id="rail-cross-name" type="text" class="text-input" placeholder="如：特急 踊り子 / 特急 ひだ / 特急 サンダーバード" value="${escapeHtml(initCrossName)}" />
           </div>
 
           <div class="locator-box">
@@ -250,9 +258,10 @@ export class DrawerController {
         </div>
 
         <div class="grid-2">
-          <div class="form-group">
-            <label>车次 / 编组（选填）</label>
-            <input id="rail-train-name" type="text" class="text-input" placeholder="如：ひだ 5号 / のぞみ 24号" value="${escapeHtml(editing?.trainName || '')}" />
+          <div class="form-group" style="position:relative">
+            <label>车次名（输入英文自动转日文）</label>
+            <input id="rail-train-name" type="text" class="text-input" autocomplete="off" placeholder="如：Nozomi 24 / Hida 5 / Azusa 9" value="${escapeHtml(initTrainName)}" />
+            <div id="rail-train-suggest" class="picker-list hidden" style="margin-top:4px;max-height:150px"></div>
           </div>
           <div class="form-group">
             <label>乘坐日期</label>
@@ -291,7 +300,10 @@ export class DrawerController {
     const crossStopsHost = host.querySelector('#cross-stops-host');
     const avoidShinkansenChk = host.querySelector('#rail-avoid-shinkansen');
     const crossNameInput = host.querySelector('#rail-cross-name');
-    const presetSelect = host.querySelector('#rail-le-preset');
+    const leSearchInput = host.querySelector('#rail-le-search');
+    const lePicker = host.querySelector('#rail-le-picker');
+    const trainNameInput = host.querySelector('#rail-train-name');
+    const trainSuggest = host.querySelector('#rail-train-suggest');
 
     const updatePreview = (fit = false) => {
       previewSub.textContent = '';
@@ -432,17 +444,95 @@ export class DrawerController {
       renderCrossStops();
     });
 
-    presetSelect.addEventListener('change', () => {
-      const idx = presetSelect.value;
-      if (idx === '') return;
-      const p = LIMITED_EXPRESS_PRESETS[parseInt(idx, 10)];
-      if (!p) return;
-      crossNameInput.value = p.name;
-      crossStops = p.stops.slice();
-      avoidShinkansenChk.checked = p.avoidShinkansen !== false;
-      renderCrossStops();
-      updatePreview(true);
+    // --- English / Chinese / Japanese Train Service Finder (Cross-Line Quick Fill) ---
+    const renderLePicker = () => {
+      const hits = searchTrainServices(leSearchInput.value, { onlyCrossLine: true, limit: 20 });
+      lePicker.classList.remove('hidden');
+      if (!hits.length) {
+        lePicker.innerHTML = `<div class="empty-state" style="padding:8px">未匹配到内置车名，可在下方自由选择起止站</div>`;
+        return;
+      }
+      lePicker.innerHTML = hits
+        .map((h, i) => `
+          <div class="picker-item" data-hidx="${i}">
+            <div style="display:flex;flex-direction:column;min-width:0">
+              <span style="font-weight:600">${escapeHtml(h.jpRouteTitle)}${h.num ? ` <span class="mono" style="color:var(--accent-indigo)">${escapeHtml(h.num)}号</span>` : ''}</span>
+              <span style="font-size:11px;color:var(--ink-muted)">${escapeHtml(h.primaryEn)} · ${escapeHtml(h.train.zh)}</span>
+            </div>
+            <span class="sr-badge">${escapeHtml(h.train.stops[0])}→${escapeHtml(h.train.stops[h.train.stops.length - 1])}</span>
+          </div>`)
+        .join('');
+      lePicker.querySelectorAll('.picker-item').forEach((el) => {
+        el.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          const h = hits[parseInt(el.dataset.hidx, 10)];
+          if (!h) return;
+          crossNameInput.value = h.jpRouteTitle;
+          trainNameInput.value = h.jpTrainName;
+          crossStops = h.train.stops.slice();
+          crossOperator = h.train.operator;
+          crossCategory = h.train.kind === 'shinkansen' ? 'shinkansen' : 'limited_express';
+          avoidShinkansenChk.checked = h.train.avoidShinkansen !== false;
+          leSearchInput.value = `${h.primaryEn} → ${h.jpTrainName}`;
+          lePicker.classList.add('hidden');
+          renderCrossStops();
+          updatePreview(true);
+        });
+      });
+    };
+
+    leSearchInput.addEventListener('focus', renderLePicker);
+    leSearchInput.addEventListener('input', renderLePicker);
+    leSearchInput.addEventListener('blur', () => setTimeout(() => lePicker.classList.add('hidden'), 170));
+
+    // --- English -> Japanese Converter on "车次名" Input (Works in ALL 3 railway modes!) ---
+    const renderTrainSuggest = () => {
+      const raw = trainNameInput.value.trim();
+      if (!raw) {
+        trainSuggest.classList.add('hidden');
+        return;
+      }
+      const hits = searchTrainServices(raw, { onlyCrossLine: false, limit: 8 });
+      // Hide dropdown if exact Japanese name is already filled
+      if (!hits.length || (hits.length === 1 && hits[0].jpTrainName === raw)) {
+        trainSuggest.classList.add('hidden');
+        return;
+      }
+      trainSuggest.classList.remove('hidden');
+      trainSuggest.innerHTML = hits
+        .map((h, i) => `
+          <div class="picker-item" data-tidx="${i}">
+            <span><strong>${escapeHtml(h.jpTrainName)}</strong> <small style="color:var(--ink-muted)">(${escapeHtml(h.primaryEn)})</small></span>
+            <span class="sr-badge">${escapeHtml(h.train.corridor.slice(0, 10))}</span>
+          </div>`)
+        .join('');
+      trainSuggest.querySelectorAll('.picker-item').forEach((el) => {
+        el.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          const h = hits[parseInt(el.dataset.tidx, 10)];
+          if (!h) return;
+          trainNameInput.value = h.jpTrainName;
+          trainSuggest.classList.add('hidden');
+          // If in crossline mode and route name is empty, fill Japanese route title too
+          if (mode === 'crossline' && !crossNameInput.value.trim()) {
+            crossNameInput.value = h.jpRouteTitle;
+          }
+        });
+      });
+    };
+
+    trainNameInput.addEventListener('input', renderTrainSuggest);
+    trainNameInput.addEventListener('focus', renderTrainSuggest);
+    trainNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !trainSuggest.classList.contains('hidden')) {
+        const first = trainSuggest.querySelector('.picker-item');
+        if (first) {
+          e.preventDefault();
+          first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        }
+      }
     });
+    trainNameInput.addEventListener('blur', () => setTimeout(() => trainSuggest.classList.add('hidden'), 160));
 
     avoidShinkansenChk.addEventListener('change', () => updatePreview(true));
     crossNameInput.addEventListener('input', () => {
@@ -575,14 +665,13 @@ export class DrawerController {
         const res = this.railEngine.resolveCrossLineRoute(cleanStops, avoidS);
         if (!res) return toast('无法在所选车站间匹配连通轨道，请检查站名是否选自候选列表', 'error');
         const displayName = crossNameInput.value.trim() || `特急 ${cleanStops[0]} → ${cleanStops[cleanStops.length - 1]}`;
-        const presetObj = presetSelect.value !== '' ? LIMITED_EXPRESS_PRESETS[parseInt(presetSelect.value, 10)] : null;
         store.upsertRailway({
           id: editing?.id,
           mode: 'crossline',
           lineId: null,
           lineName: displayName,
-          operator: presetObj?.operator || editing?.operator || `跨线联运 (${res.traversedLines.length} 线)`,
-          category: 'limited_express',
+          operator: crossOperator || editing?.operator || `跨线联运 (${res.traversedLines.length} 线)`,
+          category: crossCategory || 'limited_express',
           stops: cleanStops,
           fromStation: cleanStops[0],
           toStation: cleanStops[cleanStops.length - 1],
