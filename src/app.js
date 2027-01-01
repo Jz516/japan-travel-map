@@ -694,6 +694,8 @@ class TabiLogApp {
     const statusTitle = document.getElementById('sync-modal-status');
     const statusDetail = document.getElementById('sync-modal-detail');
 
+    let lastSyncError = null;
+
     const populateModal = () => {
       const cfg = getSyncConfig();
       ownerInp.value = cfg.owner || 'Jz516';
@@ -702,13 +704,23 @@ class TabiLogApp {
       pathInp.value = cfg.path || 'travel-data.json';
       tokenInp.value = cfg.token || '';
 
-      if (cfg.token) {
+      const box = document.getElementById('sync-status-box');
+      if (lastSyncError) {
+        box.style.borderColor = 'rgba(220, 38, 38, 0.35)';
+        box.style.background = 'rgba(220, 38, 38, 0.06)';
+        statusTitle.textContent = '同步未成功';
+        statusDetail.textContent = lastSyncError;
+      } else if (cfg.token) {
+        box.style.borderColor = '';
+        box.style.background = '';
         const ts = cfg.lastSyncedAt ? new Date(cfg.lastSyncedAt).toLocaleString() : '尚未完成首次同步';
         statusTitle.textContent = store.dirtyCount > 0
           ? `已连接 ${cfg.owner}/${cfg.repo}（有 ${store.dirtyCount} 处本地改动未推送）`
           : `已连接 ${cfg.owner}/${cfg.repo}（同步正常）`;
         statusDetail.textContent = `上次同步时间：${ts}`;
       } else {
+        box.style.borderColor = '';
+        box.style.background = '';
         statusTitle.textContent = '尚未配置 GitHub 同步';
         statusDetail.textContent = '所有数据安全保存在浏览器本地。填入 Fine-grained Token 后即可与 Windows / Mac 双向同步。';
       }
@@ -731,6 +743,7 @@ class TabiLogApp {
 
     const runPull = async () => {
       const cfg = readFormCfg();
+      lastSyncError = null;
       this.syncBusy = true;
       this._setSyncUI('syncing', '拉取中...');
       try {
@@ -742,7 +755,8 @@ class TabiLogApp {
           toast('已成功从 GitHub 私有仓库拉取最新足迹！', 'success');
         }
       } catch (err) {
-        toast(err.message, 'error', 4200);
+        lastSyncError = err.message;
+        toast(err.message, 'error', 5500);
       } finally {
         this.syncBusy = false;
         populateModal();
@@ -752,6 +766,7 @@ class TabiLogApp {
 
     const runPush = async (force = false) => {
       saveSyncConfig(readFormCfg());
+      lastSyncError = null;
       this.syncBusy = true;
       this._setSyncUI('syncing', '推送中...');
       try {
@@ -766,7 +781,8 @@ class TabiLogApp {
             return runPush(true);
           }
         } else {
-          toast(err.message, 'error', 4200);
+          lastSyncError = err.message;
+          toast(err.message, 'error', 5500);
         }
       } finally {
         this.syncBusy = false;
