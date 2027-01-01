@@ -1,0 +1,1165 @@
+/**
+ * Right Sliding Drawer Controller:
+ * - 5-tab Add / Edit Experience (Railway, Flight, Hotel, Restaurant, City/Countryside Place)
+ * - Rich Detail Inspectors (Municipality, Railway, Flight, Hotel/Restaurant/Place with WebP photo gallery)
+ */
+
+import { store, savePhotoLocal } from './store.js';
+import { resolvePhotoUrl } from './githubSync.js';
+import {
+  normalizeQuery,
+  escapeHtml,
+  haversineKm,
+  greatCircleArc,
+  parseLocationInput,
+  compressImageToWebP,
+  polylineKm,
+  uid,
+  toast
+} from './utils.js';
+
+const SUBTYPES = {
+  hotel: ['精品酒店', '温泉旅馆', '商务酒店', '民宿·町家', '青旅·胶囊', '其他住宿'],
+  restaurant: ['寿司·海鲜', '怀石·割烹', '拉面·面类', '烧肉·烤鸟', '居酒屋', '咖啡·甜品', '地方特色', '西餐·其他'],
+  place: ['乡村·古镇', '温泉乡', '自然秘境', '城市街区', '神社·寺庙', '美术馆·建筑', '海岛·海岸']
+};
+
+const LEVEL_META = {
+  stayed: { label: '住宿过夜', color: '#25806E', bg: 'rgba(37,128,110,0.12)' },
+  visited: { label: '游玩停留', color: '#D67432', bg: 'rgba(214,116,50,0.12)' },
+  passed: { label: '乘车经过', color: '#6487A5', bg: 'rgba(100,135,165,0.14)' },
+  none: { label: '未到访', color: '#64748B', bg: '#F1F5F9' }
+};
+
+const RAIL_CAT_LABEL = {
+  shinkansen: '新干线',
+  jr: 'JR 在来线',
+  metro: '地铁 / 路面电车',
+  private: '私铁 / 地方铁道',
+  custom: '自定义路线'
+};
+
+export class DrawerController {
+  constructor(mapEngine, railEngine, airports, onAfterChange) {
+    this.mapEngine = mapEngine;
+    this.railEngine = railEngine;
+    this.airports = airports;
+    this.onAfterChange = onAfterChange;
+
+    this.el = document.getElementById('right-drawer');
+    this.titleEl = document.getElementById('drawer-title');
+    this.bodyEl = document.getElementById('drawer-body');
+
+    document.getElementById('btn-close-drawer').addEventListener('click', () => this.close());
+  }
+
+  open(title) {
+    this.titleEl.textContent = title;
+    this.el.classList.remove('hidden');
+    if (window.innerWidth < 1024) {
+      document.getElementById('sidebar')?.classList.add('collapsed');
+    }
+  }
+
+  close() {
+    this.el.classList.add('hidden');
+    this.mapEngine.setPreviewGeometry(null);
+    this.mapEngine.setTempPin(null);
+    this.mapEngine.stopManualDraw();
+    this.mapEngine.cancelPickMode();
+    document.getElementById('pick-banner')?.classList.add('hidden');
+  }
+
+  _tripOptionsHtml(selectedId = '') {
+    const trips = store.data.trips || [];
+    return [
+      `<option value="">未归属特定行程</option>`,
+      ...trips.map(
+        (t) => `<option value="${escapeHtml(t.id)}" ${t.id === selectedId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`
+      )
+    ].join('');
+  }
+
+  _tripName(tripId) {
+    if (!tripId) return '未归属行程';
+    const t = (store.data.trips || []).find((x) => x.id === tripId);
+    return t ? t.name : '未归属行程';
+  }
+
+  // =========================================================================
+  // 1. ADD / EDIT DRAWER (5 Tabs)
+  // =========================================================================
+  openAddDrawer(activeTab = 'railway', editing = null, preset = null) {
+    this.mapEngine.setPreviewGeometry(null);
+    this.mapEngine.setTempPin(null);
+    this.mapEngine.stopManualDraw();
+
+    const isEdit = Boolean(editing);
+    this.open(isEdit ? '编辑足迹记录' : '添加日本旅行足迹');
+
+    const tabs = [
+      { id: 'railway', label: '铁路' },
+      { id: 'flight', label: '航线' },
+      { id: 'hotel', label: '酒店' },
+      { id: 'restaurant', label: '餐馆' },
+      { id: 'place', label: '城乡' }
+    ];
+
+    this.bodyEl.innerHTML = `
+      ${isEdit ? '' : `
+        <div class="add-tabs" id="drawer-add-tabs">
+          ${tabs.map((t) => `<button type="button" class="add-tab-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>`).join('')}
+        </div>
+      `}
+      <div id="drawer-form-host"></div>
+    `;
+
+    const host = this.bodyEl.querySelector('#drawer-form-host');
+    const renderTab = (tab) => {
+      this.mapEngine.setPreviewGeometry(null);
+      this.mapEngine.setTempPin(null);
+      this.mapEngine.stopManualDraw();
+      this.mapEngine.cancelPickMode();
+      document.getElementById('pick-banner')?.classList.add('hidden');
+
+      if (tab === 'railway') this._renderRailwayForm(host, editing, preset);
+      else if (tab === 'flight') this._renderFlightForm(host, editing);
+      else this._renderPoiForm(host, tab, editing, preset);
+    };
+
+    this.bodyEl.querySelectorAll('.add-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bodyEl.querySelectorAll('.add-tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderTab(btn.dataset.tab);
+      });
+    });
+
+    renderTab(activeTab);
+  }
+
+  // --- Tab 1: Railway Form ---
+  _renderRailwayForm(host, editing = null, preset = null) {
+    let mode = editing?.customCoords?.length ? 'manual' : 'official';
+    let selectedLine = editing?.lineId
+      ? this.railEngine.getLine(editing.lineId)
+      : preset?.lineId
+        ? this.railEngine.getLine(preset.lineId)
+        : null;
+    let manualCoords = editing?.customCoords ? editing.customCoords.map((p) => p.slice()) : [];
+    let resolvedKm = editing?.km || 0;
+
+    host.innerHTML = `
+      <form id="rail-form" class="form-stack">
+        <div class="basemap-switcher" style="grid-template-columns: 1fr 1fr;">
+          <button type="button" class="seg-btn ${mode === 'official' ? 'active' : ''}" data-rmode="official">官方 596 条铁路线</button>
+          <button type="button" class="seg-btn ${mode === 'manual' ? 'active' : ''}" data-rmode="manual">手动沿图描点</button>
+        </div>
+
+        <div id="rail-official-section" class="form-stack ${mode === 'official' ? '' : 'hidden'}">
+          <div class="form-group">
+            <label>搜索铁路线（支持中文/日文/车站名）</label>
+            <input id="rail-line-search" type="text" class="text-input" placeholder="如：东海道新干线、山手线、江之电、只见线..." value="${escapeHtml(selectedLine?.n || '')}" />
+            <div id="rail-line-picker" class="picker-list"></div>
+          </div>
+
+          <div id="rail-station-box" class="form-stack ${selectedLine ? '' : 'hidden'}">
+            <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+              <input id="rail-full-line" type="checkbox" ${editing?.fullLine ? 'checked' : ''} />
+              <span>乘坐整条线路（全线点亮）</span>
+            </label>
+            <div id="rail-seg-selects" class="grid-2 ${editing?.fullLine ? 'hidden' : ''}">
+              <div class="form-group">
+                <label>起点站</label>
+                <select id="rail-from-station" class="select-input"></select>
+              </div>
+              <div class="form-group">
+                <label>终点站</label>
+                <select id="rail-to-station" class="select-input"></select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="rail-manual-section" class="form-stack ${mode === 'manual' ? '' : 'hidden'}">
+          <div class="form-group">
+            <label>路线名称（如：箱根空中缆车 / 宫岛渡轮 / 高速巴士）</label>
+            <input id="rail-manual-name" type="text" class="text-input" placeholder="输入路线名称" value="${escapeHtml(editing?.lineName || '')}" />
+          </div>
+          <div class="locator-box">
+            <div class="helper-text">在地图上依次点击途径节点绘制线路，已添加 <strong id="manual-pt-count" class="mono">${manualCoords.length}</strong> 个点。</div>
+            <div class="locator-actions">
+              <button type="button" id="btn-start-manual" class="btn-xs btn-primary">在地图上点选路线</button>
+              <button type="button" id="btn-undo-manual" class="btn-xs btn-outline">撤销一点</button>
+              <button type="button" id="btn-clear-manual" class="btn-xs btn-ghost">清空</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="rail-preview-card" class="route-preview-card hidden">
+          <div class="route-preview-title" id="rail-preview-title"></div>
+          <div class="route-preview-meta mono" id="rail-preview-meta"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>列车/车次（选填）</label>
+            <input id="rail-train-name" type="text" class="text-input" placeholder="如：のぞみ 24号" value="${escapeHtml(editing?.trainName || '')}" />
+          </div>
+          <div class="form-group">
+            <label>乘坐日期</label>
+            <input id="rail-date" type="date" class="text-input" value="${escapeHtml(editing?.date || '')}" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>所属行程</label>
+          <select id="rail-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+        </div>
+
+        <div class="form-group">
+          <label>乘车笔记</label>
+          <textarea id="rail-notes" class="textarea-input" placeholder="窗外风景、座位推荐、便当记录...">${escapeHtml(editing?.notes || '')}</textarea>
+        </div>
+
+        <div class="row-between">
+          <button type="button" id="btn-rail-cancel" class="btn-md btn-outline">取消</button>
+          <button type="submit" class="btn-md btn-primary">${editing ? '保存修改' : '添加到地图'}</button>
+        </div>
+      </form>
+    `;
+
+    const searchInput = host.querySelector('#rail-line-search');
+    const pickerEl = host.querySelector('#rail-line-picker');
+    const stationBox = host.querySelector('#rail-station-box');
+    const fullCheck = host.querySelector('#rail-full-line');
+    const segSelects = host.querySelector('#rail-seg-selects');
+    const fromSel = host.querySelector('#rail-from-station');
+    const toSel = host.querySelector('#rail-to-station');
+    const previewCard = host.querySelector('#rail-preview-card');
+    const previewTitle = host.querySelector('#rail-preview-title');
+    const previewMeta = host.querySelector('#rail-preview-meta');
+
+    const updatePreview = (fit = false) => {
+      if (mode === 'manual') {
+        host.querySelector('#manual-pt-count').textContent = String(manualCoords.length);
+        this.mapEngine.setManualPoints(manualCoords);
+        if (manualCoords.length >= 2) {
+          resolvedKm = Number(polylineKm(manualCoords).toFixed(1));
+          previewCard.classList.remove('hidden');
+          previewTitle.textContent = host.querySelector('#rail-manual-name').value.trim() || '自定义路线预览';
+          previewMeta.textContent = `${manualCoords.length} 个节点 · 约 ${resolvedKm} km`;
+        } else {
+          previewCard.classList.add('hidden');
+        }
+        return;
+      }
+
+      if (!selectedLine) {
+        previewCard.classList.add('hidden');
+        this.mapEngine.setPreviewGeometry(null);
+        return;
+      }
+
+      const isFull = fullCheck.checked;
+      const fromSt = fromSel.value;
+      const toSt = toSel.value;
+      const res = this.railEngine.resolveRailwayGeometry({
+        lineId: selectedLine.id,
+        fromStation: fromSt,
+        toStation: toSt,
+        fullLine: isFull
+      });
+      if (!res) return;
+      resolvedKm = res.km;
+      this.mapEngine.setPreviewGeometry(res.geometry);
+      previewCard.classList.remove('hidden');
+      previewTitle.textContent = `${selectedLine.n} · ${isFull ? '全线' : `${fromSt} → ${toSt}`}`;
+      previewMeta.textContent = `${selectedLine.o} · 真实轨道约 ${res.km} km`;
+
+      if (fit) {
+        const bbox = this.mapEngine._computeFeatureBbox(res.geometry);
+        if (bbox) this.mapEngine.fitBounds(bbox);
+      }
+    };
+
+    const populateStations = (line, initFrom, initTo) => {
+      stationBox.classList.remove('hidden');
+      const opts = line.s.map((st) => `<option value="${escapeHtml(st[0])}">${escapeHtml(st[0])}</option>`).join('');
+      fromSel.innerHTML = opts;
+      toSel.innerHTML = opts;
+      if (initFrom && line.s.some((s) => s[0] === initFrom)) {
+        fromSel.value = initFrom;
+      } else if (line.s.length) {
+        fromSel.value = line.s[0][0];
+      }
+      if (initTo && line.s.some((s) => s[0] === initTo)) {
+        toSel.value = initTo;
+      } else if (line.s.length) {
+        toSel.value = line.s[line.s.length - 1][0];
+      }
+      updatePreview(true);
+    };
+
+    const renderLineList = (q) => {
+      const matches = this.railEngine.searchLines(q, 30);
+      if (!matches.length) {
+        pickerEl.innerHTML = `<div class="empty-state" style="padding:10px">未找到匹配铁路线</div>`;
+        return;
+      }
+      pickerEl.innerHTML = matches
+        .map(
+          (ln) => `
+          <div class="picker-item ${selectedLine?.id === ln.id ? 'selected' : ''}" data-lid="${ln.id}">
+            <span>${escapeHtml(ln.n)}</span>
+            <span class="sr-badge">${escapeHtml(ln.o.replace(/旅客鉄道|株式会社/g, '').slice(0, 8))}</span>
+          </div>`
+        )
+        .join('');
+      pickerEl.querySelectorAll('.picker-item').forEach((el) => {
+        el.addEventListener('click', () => {
+          selectedLine = this.railEngine.getLine(el.dataset.lid);
+          searchInput.value = selectedLine.n;
+          renderLineList(selectedLine.n);
+          populateStations(selectedLine);
+        });
+      });
+    };
+
+    searchInput.addEventListener('input', () => renderLineList(searchInput.value));
+    fullCheck.addEventListener('change', () => {
+      segSelects.classList.toggle('hidden', fullCheck.checked);
+      updatePreview(true);
+    });
+    fromSel.addEventListener('change', () => updatePreview(true));
+    toSel.addEventListener('change', () => updatePreview(true));
+
+    // Mode toggle
+    host.querySelectorAll('[data-rmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.rmode;
+        host.querySelectorAll('[data-rmode]').forEach((b) => b.classList.toggle('active', b.dataset.rmode === mode));
+        host.querySelector('#rail-official-section').classList.toggle('hidden', mode !== 'official');
+        host.querySelector('#rail-manual-section').classList.toggle('hidden', mode !== 'manual');
+        if (mode === 'official') this.mapEngine.stopManualDraw();
+        updatePreview(false);
+      });
+    });
+
+    // Manual draw buttons
+    host.querySelector('#btn-start-manual').addEventListener('click', () => {
+      toast('请在地图上依次点击添加路线节点', 'info');
+      this.mapEngine.startManualDraw((pt) => {
+        manualCoords.push(pt);
+        updatePreview(false);
+      });
+    });
+    host.querySelector('#btn-undo-manual').addEventListener('click', () => {
+      manualCoords.pop();
+      updatePreview(false);
+    });
+    host.querySelector('#btn-clear-manual').addEventListener('click', () => {
+      manualCoords = [];
+      updatePreview(false);
+    });
+
+    host.querySelector('#btn-rail-cancel').addEventListener('click', () => this.close());
+
+    renderLineList(selectedLine?.n || '');
+    if (selectedLine) {
+      populateStations(selectedLine, editing?.fromStation, editing?.toStation);
+    } else if (mode === 'manual' && manualCoords.length) {
+      updatePreview(false);
+    }
+
+    host.querySelector('#rail-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (mode === 'manual') {
+        const name = host.querySelector('#rail-manual-name').value.trim();
+        if (!name) return toast('请填写路线名称', 'error');
+        if (manualCoords.length < 2) return toast('请至少在地图上点选 2 个节点', 'error');
+        store.upsertRailway({
+          id: editing?.id,
+          lineId: null,
+          lineName: name,
+          operator: '自定义交通',
+          category: 'custom',
+          customCoords: manualCoords,
+          km: Number(polylineKm(manualCoords).toFixed(1)),
+          trainName: host.querySelector('#rail-train-name').value.trim(),
+          date: host.querySelector('#rail-date').value,
+          tripId: host.querySelector('#rail-trip').value,
+          notes: host.querySelector('#rail-notes').value.trim()
+        });
+      } else {
+        if (!selectedLine) return toast('请先选择一条铁路线', 'error');
+        const isFull = fullCheck.checked;
+        const fromSt = fromSel.value;
+        const toSt = toSel.value;
+        if (!isFull && fromSt === toSt) return toast('起点站和终点站不能相同', 'error');
+        const res = this.railEngine.resolveRailwayGeometry({
+          lineId: selectedLine.id,
+          fromStation: fromSt,
+          toStation: toSt,
+          fullLine: isFull
+        });
+        store.upsertRailway({
+          id: editing?.id,
+          lineId: selectedLine.id,
+          lineName: selectedLine.n,
+          operator: selectedLine.o,
+          category: selectedLine.c,
+          fromStation: isFull ? selectedLine.s[0]?.[0] || '' : fromSt,
+          toStation: isFull ? selectedLine.s[selectedLine.s.length - 1]?.[0] || '' : toSt,
+          fullLine: isFull,
+          km: res?.km || resolvedKm,
+          trainName: host.querySelector('#rail-train-name').value.trim(),
+          date: host.querySelector('#rail-date').value,
+          tripId: host.querySelector('#rail-trip').value,
+          notes: host.querySelector('#rail-notes').value.trim()
+        });
+      }
+      toast(editing ? '铁路记录已更新' : '已添加铁路线到地图', 'success');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+
+  // --- Tab 2: Flight Form ---
+  _renderFlightForm(host, editing = null) {
+    let fromAp = editing ? this.airports.find((a) => a.code === editing.fromCode) || {
+      code: editing.fromCode, zh: editing.fromName, lng: editing.fromCoord[0], lat: editing.fromCoord[1], r: 'OTHER'
+    } : null;
+    let toAp = editing ? this.airports.find((a) => a.code === editing.toCode) || {
+      code: editing.toCode, zh: editing.toName, lng: editing.toCoord[0], lat: editing.toCoord[1], r: 'OTHER'
+    } : null;
+
+    host.innerHTML = `
+      <form id="flight-form" class="form-stack">
+        <div class="form-group">
+          <label>出发机场（支持代码/中/日/英文，如 HKG / SFO / 羽田）</label>
+          <input id="flt-from-search" type="text" class="text-input" placeholder="输入出发机场..." value="${fromAp ? `${fromAp.code} · ${fromAp.zh}` : ''}" />
+          <div id="flt-from-list" class="picker-list hidden"></div>
+        </div>
+
+        <div class="form-group">
+          <label>到达机场</label>
+          <input id="flt-to-search" type="text" class="text-input" placeholder="输入到达机场（如 KIX / HND / CTS）..." value="${toAp ? `${toAp.code} · ${toAp.zh}` : ''}" />
+          <div id="flt-to-list" class="picker-list hidden"></div>
+        </div>
+
+        <div id="flt-preview-card" class="route-preview-card hidden">
+          <div class="route-preview-title mono" id="flt-preview-title"></div>
+          <div class="route-preview-meta" id="flt-preview-meta"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>航空公司</label>
+            <input id="flt-airline" type="text" class="text-input" placeholder="如：国泰 / ANA / JAL" value="${escapeHtml(editing?.airline || '')}" />
+          </div>
+          <div class="form-group">
+            <label>航班号</label>
+            <input id="flt-no" type="text" class="text-input mono" placeholder="如：CX506" value="${escapeHtml(editing?.flightNo || '')}" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>飞行日期</label>
+            <input id="flt-date" type="date" class="text-input" value="${escapeHtml(editing?.date || '')}" />
+          </div>
+          <div class="form-group" style="justify-content:flex-end;">
+            <label style="display:flex;align-items:center;gap:7px;height:36px;cursor:pointer;">
+              <input id="flt-roundtrip" type="checkbox" ${editing?.roundTrip ? 'checked' : ''} />
+              <span>往返航线（计双倍里程）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>所属行程</label>
+          <select id="flt-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+        </div>
+
+        <div class="form-group">
+          <label>备注</label>
+          <textarea id="flt-notes" class="textarea-input" placeholder="机型、舱位、靠窗风景...">${escapeHtml(editing?.notes || '')}</textarea>
+        </div>
+
+        <div class="row-between">
+          <button type="button" id="btn-flt-cancel" class="btn-md btn-outline">取消</button>
+          <button type="submit" class="btn-md btn-primary">${editing ? '保存修改' : '添加航线'}</button>
+        </div>
+      </form>
+    `;
+
+    const searchAirports = (q) => {
+      const nq = normalizeQuery(q);
+      if (!nq) return this.airports.slice(0, 18);
+      return this.airports
+        .filter((a) =>
+          a.code.toLowerCase().includes(nq) ||
+          normalizeQuery(a.zh).includes(nq) ||
+          normalizeQuery(a.ja).includes(nq) ||
+          normalizeQuery(a.city).includes(nq) ||
+          a.en.toLowerCase().includes(nq)
+        )
+        .slice(0, 20);
+    };
+
+    const updateFlightPreview = () => {
+      const card = host.querySelector('#flt-preview-card');
+      if (!fromAp || !toAp || fromAp.code === toAp.code) {
+        card.classList.add('hidden');
+        this.mapEngine.setPreviewGeometry(null);
+        return;
+      }
+      const km = Math.round(haversineKm(fromAp.lng, fromAp.lat, toAp.lng, toAp.lat));
+      const arc = greatCircleArc([fromAp.lng, fromAp.lat], [toAp.lng, toAp.lat], 64);
+      this.mapEngine.setPreviewGeometry({ type: 'LineString', coordinates: arc });
+      const isDomestic = fromAp.r === 'JP' && toAp.r === 'JP';
+      card.classList.remove('hidden');
+      host.querySelector('#flt-preview-title').textContent = `${fromAp.code} → ${toAp.code} · ${km.toLocaleString()} km`;
+      host.querySelector('#flt-preview-meta').textContent = `${fromAp.zh} → ${toAp.zh} (${isDomestic ? '日本国内航线' : '国际航线'})`;
+    };
+
+    const bindAirportPicker = (inputId, listId, onPick) => {
+      const inp = host.querySelector(inputId);
+      const list = host.querySelector(listId);
+      const show = () => {
+        const res = searchAirports(inp.value);
+        list.classList.remove('hidden');
+        list.innerHTML = res.length
+          ? res.map((a) => `
+              <div class="picker-item" data-code="${a.code}">
+                <span><strong class="mono">${a.code}</strong> · ${escapeHtml(a.zh)}</span>
+                <span class="sr-badge">${escapeHtml(a.city)}</span>
+              </div>`).join('')
+          : `<div class="empty-state" style="padding:8px">未找到匹配机场</div>`;
+        list.querySelectorAll('.picker-item').forEach((el) => {
+          el.addEventListener('click', () => {
+            const picked = this.airports.find((a) => a.code === el.dataset.code);
+            if (picked) {
+              inp.value = `${picked.code} · ${picked.zh}`;
+              list.classList.add('hidden');
+              onPick(picked);
+              updateFlightPreview();
+            }
+          });
+        });
+      };
+      inp.addEventListener('focus', show);
+      inp.addEventListener('input', show);
+    };
+
+    bindAirportPicker('#flt-from-search', '#flt-from-list', (ap) => { fromAp = ap; });
+    bindAirportPicker('#flt-to-search', '#flt-to-list', (ap) => { toAp = ap; });
+    host.querySelector('#btn-flt-cancel').addEventListener('click', () => this.close());
+    updateFlightPreview();
+
+    host.querySelector('#flight-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!fromAp || !toAp) return toast('请选择出发和到达机场', 'error');
+      if (fromAp.code === toAp.code) return toast('出发与到达机场不能相同', 'error');
+      const km = Math.round(haversineKm(fromAp.lng, fromAp.lat, toAp.lng, toAp.lat));
+      const isDomestic = fromAp.r === 'JP' && toAp.r === 'JP';
+
+      store.upsertFlight({
+        id: editing?.id,
+        fromCode: fromAp.code,
+        toCode: toAp.code,
+        fromName: fromAp.zh,
+        toName: toAp.zh,
+        fromCoord: [fromAp.lng, fromAp.lat],
+        toCoord: [toAp.lng, toAp.lat],
+        km,
+        isDomestic,
+        airline: host.querySelector('#flt-airline').value.trim(),
+        flightNo: host.querySelector('#flt-no').value.trim().toUpperCase(),
+        date: host.querySelector('#flt-date').value,
+        roundTrip: host.querySelector('#flt-roundtrip').checked,
+        tripId: host.querySelector('#flt-trip').value,
+        notes: host.querySelector('#flt-notes').value.trim()
+      });
+      toast(editing ? '航线已更新' : `已添加航线 ${fromAp.code} → ${toAp.code}`, 'success');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+
+  // --- Tabs 3/4/5: Hotel / Restaurant / City-Countryside Place Form ---
+  _renderPoiForm(host, poiType, editing = null, preset = null) {
+    const labelMap = { hotel: '酒店 / 旅馆', restaurant: '餐馆 / 美食', place: '城镇 / 乡村打卡' };
+    const subOpts = SUBTYPES[poiType] || SUBTYPES.place;
+
+    let coords = editing
+      ? { lng: editing.lng, lat: editing.lat }
+      : preset?.lng != null
+        ? { lng: preset.lng, lat: preset.lat }
+        : null;
+    let rating = editing?.rating ?? 5;
+    let photos = Array.isArray(editing?.photos) ? editing.photos.map((p) => ({ ...p })) : [];
+
+    host.innerHTML = `
+      <form id="poi-form" class="form-stack">
+        <div class="form-group">
+          <label>${labelMap[poiType]}名称</label>
+          <input id="poi-name" type="text" class="text-input" placeholder="${poiType === 'hotel' ? '如：强罗花坛 / 东京安缦' : poiType === 'restaurant' ? '如：近江町市场 もりもり寿し' : '如：白川乡合掌村 / 伊根舟屋'}" value="${escapeHtml(editing?.name || '')}" required />
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>细分类别</label>
+            <select id="poi-subtype" class="select-input">
+              ${subOpts.map((s) => `<option value="${escapeHtml(s)}" ${editing?.subType === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>推荐评分</label>
+            <div class="star-picker" id="poi-stars">
+              ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn ${n <= rating ? 'active' : ''}" data-val="${n}">★</button>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- 3-Way Location Picker -->
+        <div class="locator-box">
+          <div class="row-between">
+            <label style="font-size:12px;font-weight:600;color:var(--ink-primary)">位置定位（三种方式任选其一）</label>
+            <button type="button" id="btn-pick-on-map" class="btn-xs btn-primary">地图点击选点</button>
+          </div>
+
+          <div class="row-between" style="gap:6px">
+            <input id="poi-gmaps-parse" type="text" class="text-input" style="font-size:12px" placeholder="粘贴 Google Maps 链接或 35.68,139.76..." />
+            <button type="button" id="btn-parse-loc" class="btn-xs btn-outline" style="flex-shrink:0">解析</button>
+          </div>
+
+          <div class="row-between" style="gap:6px">
+            <input id="poi-osm-query" type="text" class="text-input" style="font-size:12px" placeholder="搜索日本地名 / 店名 (OSM)..." />
+            <button type="button" id="btn-osm-search" class="btn-xs btn-outline" style="flex-shrink:0">搜地名</button>
+          </div>
+          <div id="poi-osm-results" class="picker-list hidden"></div>
+
+          <div id="poi-coord-readout" class="coord-readout ${coords ? '' : 'hidden'}">
+            ${coords ? `已定位：${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}` : ''}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>地址 / 区域说明（选填）</label>
+          <input id="poi-address" type="text" class="text-input" placeholder="如：京都府京都市东山区..." value="${escapeHtml(editing?.address || preset?.address || '')}" />
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>${poiType === 'hotel' ? '入住日期' : '到访日期'}</label>
+            <input id="poi-date" type="date" class="text-input" value="${escapeHtml(editing?.date || '')}" />
+          </div>
+          ${poiType === 'hotel' ? `
+            <div class="form-group">
+              <label>入住晚数</label>
+              <input id="poi-nights" type="number" min="1" max="90" class="text-input mono" value="${editing?.nights || 1}" />
+            </div>
+          ` : poiType === 'restaurant' ? `
+            <div class="form-group">
+              <label>人均价位</label>
+              <select id="poi-price" class="select-input">
+                ${['', '¥ (亲民)', '¥¥ (适中)', '¥¥¥ (精致)', '¥¥¥¥ (高端)'].map((v) => {
+                  const raw = v.split(' ')[0];
+                  return `<option value="${raw}" ${(editing?.priceTier || '') === raw ? 'selected' : ''}>${v || '不记录'}</option>`;
+                }).join('')}
+              </select>
+            </div>
+          ` : `
+            <div class="form-group">
+              <label>所属行程</label>
+              <select id="poi-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+            </div>
+          `}
+        </div>
+
+        ${poiType !== 'place' ? `
+          <div class="form-group">
+            <label>所属行程</label>
+            <select id="poi-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+          </div>
+        ` : ''}
+
+        <div class="form-group">
+          <label>参考链接（Google Maps / 食べログ Tabelog / 官网）</label>
+          <input id="poi-url" type="url" class="text-input" placeholder="https://..." value="${escapeHtml(editing?.url || '')}" />
+        </div>
+
+        <div class="form-group">
+          <label>体验与游记</label>
+          <textarea id="poi-notes" class="textarea-input" placeholder="难忘的瞬间、招牌菜、房型景观、周边小路...">${escapeHtml(editing?.notes || '')}</textarea>
+        </div>
+
+        <div class="form-group">
+          <div class="row-between">
+            <label>旅行照片（自动压缩为轻量 WebP）</label>
+            <label class="btn-xs btn-outline file-btn">
+              + 选择照片
+              <input id="poi-photo-input" type="file" accept="image/*" multiple hidden />
+            </label>
+          </div>
+          <div id="poi-photo-grid" class="photo-grid"></div>
+        </div>
+
+        <div class="row-between">
+          <button type="button" id="btn-poi-cancel" class="btn-md btn-outline">取消</button>
+          <button type="submit" class="btn-md btn-primary">${editing ? '保存修改' : '保存到地图'}</button>
+        </div>
+      </form>
+    `;
+
+    const readout = host.querySelector('#poi-coord-readout');
+    const setCoords = (lng, lat, fly = false) => {
+      coords = { lng: Number(lng.toFixed(5)), lat: Number(lat.toFixed(5)) };
+      readout.classList.remove('hidden');
+      readout.textContent = `已定位：${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
+      this.mapEngine.setTempPin(coords.lng, coords.lat);
+      if (fly) this.mapEngine.flyTo(coords.lng, coords.lat, 13.5);
+    };
+
+    if (coords) this.mapEngine.setTempPin(coords.lng, coords.lat);
+
+    // Star rating
+    host.querySelectorAll('.star-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        rating = parseInt(btn.dataset.val, 10);
+        host.querySelectorAll('.star-btn').forEach((b) => {
+          b.classList.toggle('active', parseInt(b.dataset.val, 10) <= rating);
+        });
+      });
+    });
+
+    // Map click picker
+    host.querySelector('#btn-pick-on-map').addEventListener('click', () => {
+      const banner = document.getElementById('pick-banner');
+      document.getElementById('pick-banner-text').textContent = '请在地图上点击精确位置...';
+      banner.classList.remove('hidden');
+      this.mapEngine.startPickMode(({ lng, lat }) => {
+        banner.classList.add('hidden');
+        setCoords(lng, lat, false);
+        toast('已拾取地图坐标', 'success');
+      });
+    });
+
+    // Google Maps URL / coordinate parser
+    host.querySelector('#btn-parse-loc').addEventListener('click', () => {
+      const raw = host.querySelector('#poi-gmaps-parse').value;
+      const parsed = parseLocationInput(raw);
+      if (!parsed) {
+        return toast('未识别出坐标，请粘贴包含 @纬度,经度 的 Google Maps 链接或直接输入 35.68,139.76', 'error');
+      }
+      setCoords(parsed.lng, parsed.lat, true);
+      if (raw.trim().startsWith('http') && !host.querySelector('#poi-url').value) {
+        host.querySelector('#poi-url').value = raw.trim();
+      }
+      toast('坐标解析成功！', 'success');
+    });
+
+    // OSM Nominatim Japan search
+    const osmInput = host.querySelector('#poi-osm-query');
+    const osmList = host.querySelector('#poi-osm-results');
+    const runOsmSearch = async () => {
+      const q = osmInput.value.trim();
+      if (!q) return;
+      osmList.classList.remove('hidden');
+      osmList.innerHTML = `<div class="empty-state" style="padding:8px">正在搜索日本地名...</div>`;
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&limit=6&accept-language=ja,zh-CN,en&q=${encodeURIComponent(q)}`;
+        const res = await fetch(url);
+        const items = await res.json();
+        if (!items.length) {
+          osmList.innerHTML = `<div class="empty-state" style="padding:8px">未搜到结果，可尝试输入日文原名、粘贴 Google Maps 链接或直接在地图点选。</div>`;
+          return;
+        }
+        osmList.innerHTML = items
+          .map((it, idx) => `
+            <div class="picker-item" data-idx="${idx}">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(it.display_name)}</span>
+            </div>`)
+          .join('');
+        osmList.querySelectorAll('.picker-item').forEach((el) => {
+          el.addEventListener('click', () => {
+            const it = items[parseInt(el.dataset.idx, 10)];
+            setCoords(parseFloat(it.lon), parseFloat(it.lat), true);
+            if (!host.querySelector('#poi-address').value) {
+              host.querySelector('#poi-address').value = it.display_name.split(',').slice(0, 3).join(' ');
+            }
+            if (!host.querySelector('#poi-name').value) {
+              host.querySelector('#poi-name').value = it.name || q;
+            }
+            osmList.classList.add('hidden');
+          });
+        });
+      } catch (err) {
+        osmList.innerHTML = `<div class="empty-state" style="padding:8px">搜索请求失败，请改用坐标粘贴或地图点选。</div>`;
+      }
+    };
+    host.querySelector('#btn-osm-search').addEventListener('click', runOsmSearch);
+    osmInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runOsmSearch(); } });
+
+    // Photos rendering & WebP compression
+    const photoGrid = host.querySelector('#poi-photo-grid');
+    const renderPhotos = async () => {
+      photoGrid.innerHTML = '';
+      for (let i = 0; i < photos.length; i++) {
+        const ph = photos[i];
+        const src = ph._preview || (await resolvePhotoUrl(ph));
+        const box = document.createElement('div');
+        box.className = 'photo-thumb';
+        box.innerHTML = `
+          ${src ? `<img src="${src}" alt="旅行照片" />` : `<div class="empty-state" style="padding:18px 4px;font-size:10px">载入中</div>`}
+          <button type="button" class="photo-remove" title="移除">&times;</button>
+        `;
+        box.querySelector('.photo-remove').addEventListener('click', () => {
+          photos.splice(i, 1);
+          renderPhotos();
+        });
+        photoGrid.appendChild(box);
+      }
+    };
+    renderPhotos();
+
+    host.querySelector('#poi-photo-input').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      for (const file of files) {
+        try {
+          const dataUrl = await compressImageToWebP(file);
+          const id = uid('ph');
+          await savePhotoLocal(id, dataUrl);
+          photos.push({ id, _preview: dataUrl });
+        } catch (err) {
+          toast(`照片处理失败：${err.message}`, 'error');
+        }
+      }
+      renderPhotos();
+      e.target.value = '';
+    });
+
+    host.querySelector('#btn-poi-cancel').addEventListener('click', () => this.close());
+
+    host.querySelector('#poi-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!coords) return toast('请先通过地图点选、粘贴坐标或地名搜索确定位置', 'error');
+      const cleanPhotos = photos.map((p) => ({ id: p.id, ...(p.ghPath ? { ghPath: p.ghPath } : {}) }));
+      store.upsertPoi({
+        id: editing?.id,
+        type: poiType,
+        subType: host.querySelector('#poi-subtype').value,
+        name: host.querySelector('#poi-name').value.trim(),
+        lng: coords.lng,
+        lat: coords.lat,
+        address: host.querySelector('#poi-address').value.trim(),
+        rating,
+        nights: poiType === 'hotel' ? parseInt(host.querySelector('#poi-nights')?.value || '1', 10) : undefined,
+        priceTier: poiType === 'restaurant' ? host.querySelector('#poi-price')?.value || '' : undefined,
+        date: host.querySelector('#poi-date').value,
+        tripId: host.querySelector('#poi-trip').value,
+        url: host.querySelector('#poi-url').value.trim(),
+        notes: host.querySelector('#poi-notes').value.trim(),
+        photos: cleanPhotos
+      });
+      toast(editing ? '记录已更新' : '已添加到地图', 'success');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+
+  // =========================================================================
+  // 2. DETAIL INSPECTORS
+  // =========================================================================
+  openMunicipalityInspector(code) {
+    const info = this.mapEngine.muniIndex.get(code);
+    if (!info) return;
+    const saved = store.data.municipalities[code] || null;
+    let currentLevel = saved?.level || 'none';
+
+    this.open('市区町村足迹');
+    this.bodyEl.innerHTML = `
+      <div class="detail-hero">
+        <div class="detail-badges">
+          <span class="chip ${info.kind === 'rural' ? 'chip-rural' : 'chip-city'}">${escapeHtml(info.kindLabel)}</span>
+          <span class="sr-badge mono">JIS ${escapeHtml(code)}</span>
+        </div>
+        <h3 class="detail-title">${escapeHtml(info.shortName)}</h3>
+        <div class="detail-sub">${escapeHtml(info.fullName)}</div>
+      </div>
+
+      <div class="form-stack">
+        <div class="form-group">
+          <label>到访状态（点击即时生效）</label>
+          <div class="level-selector" id="muni-level-selector">
+            <button type="button" class="level-opt ${currentLevel === 'stayed' ? 'active' : ''}" data-lv="stayed"><i class="lg-box lg-stayed"></i>住宿过夜</button>
+            <button type="button" class="level-opt ${currentLevel === 'visited' ? 'active' : ''}" data-lv="visited"><i class="lg-box lg-visited"></i>游玩停留</button>
+            <button type="button" class="level-opt ${currentLevel === 'passed' ? 'active' : ''}" data-lv="passed"><i class="lg-box lg-passed"></i>乘车经过</button>
+            <button type="button" class="level-opt ${currentLevel === 'none' ? 'active' : ''}" data-lv="none"><i class="lg-box lg-erase"></i>未到访</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label>最近到访日期</label>
+            <input id="muni-date" type="date" class="text-input" value="${escapeHtml(saved?.date || '')}" />
+          </div>
+          <div class="form-group">
+            <label>所属行程</label>
+            <select id="muni-trip" class="select-input">${this._tripOptionsHtml(saved?.tripId || '')}</select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>城镇 / 乡村印象笔记</label>
+          <textarea id="muni-notes" class="textarea-input" placeholder="记录这里的季节色彩、小巷风貌、温泉或人情味...">${escapeHtml(saved?.notes || '')}</textarea>
+        </div>
+
+        <button type="button" id="btn-save-muni" class="btn-md btn-primary">保存备注与行程</button>
+      </div>
+
+      <hr class="divider" />
+      <div class="form-stack">
+        <div class="section-title">在此区域快速添加</div>
+        <div class="btn-group" style="flex-wrap:wrap">
+          <button type="button" class="btn-xs btn-outline" data-quick-poi="hotel">+ 入住酒店</button>
+          <button type="button" class="btn-xs btn-outline" data-quick-poi="restaurant">+ 去过餐馆</button>
+          <button type="button" class="btn-xs btn-outline" data-quick-poi="place">+ 乡村/景点图钉</button>
+        </div>
+      </div>
+    `;
+
+    const persistMuni = (lv) => {
+      currentLevel = lv;
+      store.setMunicipality(code, {
+        pref: info.pref,
+        name: info.shortName,
+        kind: info.kind,
+        level: lv,
+        date: this.bodyEl.querySelector('#muni-date').value,
+        tripId: this.bodyEl.querySelector('#muni-trip').value,
+        notes: this.bodyEl.querySelector('#muni-notes').value.trim()
+      });
+      this.onAfterChange?.();
+    };
+
+    this.bodyEl.querySelectorAll('.level-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bodyEl.querySelectorAll('.level-opt').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        persistMuni(btn.dataset.lv);
+        toast(`${info.shortName} · ${LEVEL_META[btn.dataset.lv].label}`, 'success', 1600);
+      });
+    });
+
+    this.bodyEl.querySelector('#btn-save-muni').addEventListener('click', () => {
+      if (currentLevel === 'none') currentLevel = 'visited';
+      persistMuni(currentLevel);
+      toast('市区町村笔记已保存', 'success');
+    });
+
+    this.bodyEl.querySelectorAll('[data-quick-poi]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.openAddDrawer(btn.dataset.quickPoi, null, {
+          lng: info.center[0],
+          lat: info.center[1],
+          address: info.fullName
+        });
+      });
+    });
+  }
+
+  openRailwayInspector(id) {
+    const r = store.data.railways.find((x) => x.id === id);
+    if (!r) return;
+    this.open('铁路乘车记录');
+
+    const segText = r.customCoords?.length
+      ? '自定义手绘路线'
+      : r.fullLine
+        ? `全线 (${r.fromStation || ''} ↔ ${r.toStation || ''})`
+        : `${r.fromStation} → ${r.toStation}`;
+
+    this.bodyEl.innerHTML = `
+      <div class="detail-hero">
+        <div class="detail-badges">
+          <span class="sr-badge">${escapeHtml(RAIL_CAT_LABEL[r.category] || '铁路')}</span>
+          <span class="sr-badge">${escapeHtml(r.operator || '')}</span>
+        </div>
+        <h3 class="detail-title">${escapeHtml(r.lineName)}</h3>
+        <div class="detail-sub">${escapeHtml(segText)}</div>
+      </div>
+
+      <div class="detail-meta-grid">
+        <div class="detail-kv">
+          <div class="detail-k">轨道里程</div>
+          <div class="detail-v mono">${r.km ? `${r.km} km` : '-'}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">乘坐日期</div>
+          <div class="detail-v mono">${escapeHtml(r.date || '未记录')}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">列车 / 车次</div>
+          <div class="detail-v">${escapeHtml(r.trainName || '未记录')}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">所属行程</div>
+          <div class="detail-v">${escapeHtml(this._tripName(r.tripId))}</div>
+        </div>
+      </div>
+
+      ${r.notes ? `<div class="detail-notes">${escapeHtml(r.notes)}</div>` : ''}
+
+      <div class="row-between" style="margin-top:auto;padding-top:10px">
+        <button type="button" id="btn-del-rail" class="btn-md btn-danger-ghost">删除记录</button>
+        <button type="button" id="btn-edit-rail" class="btn-md btn-primary">编辑铁路</button>
+      </div>
+    `;
+
+    this.bodyEl.querySelector('#btn-edit-rail').addEventListener('click', () => {
+      this.openAddDrawer('railway', r);
+    });
+    this.bodyEl.querySelector('#btn-del-rail').addEventListener('click', () => {
+      if (!confirm(`确定删除「${r.lineName}」记录吗？`)) return;
+      store.deleteRailway(r.id);
+      toast('已删除铁路记录', 'info');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+
+  openFlightInspector(id) {
+    const f = store.data.flights.find((x) => x.id === id);
+    if (!f) return;
+    this.open('航线飞行记录');
+
+    const totalKm = f.roundTrip ? (f.km || 0) * 2 : (f.km || 0);
+    this.bodyEl.innerHTML = `
+      <div class="detail-hero">
+        <div class="detail-badges">
+          <span class="sr-badge">${f.isDomestic ? '日本国内航线' : '国际航线'}</span>
+          ${f.roundTrip ? `<span class="sr-badge">往返</span>` : ''}
+        </div>
+        <h3 class="detail-title mono">${escapeHtml(f.fromCode)} ${f.roundTrip ? '⇄' : '→'} ${escapeHtml(f.toCode)}</h3>
+        <div class="detail-sub">${escapeHtml(f.fromName)} → ${escapeHtml(f.toName)}</div>
+      </div>
+
+      <div class="detail-meta-grid">
+        <div class="detail-kv">
+          <div class="detail-k">大圆航距</div>
+          <div class="detail-v mono">${totalKm.toLocaleString()} km</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">飞行日期</div>
+          <div class="detail-v mono">${escapeHtml(f.date || '未记录')}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">航司 / 航班号</div>
+          <div class="detail-v">${escapeHtml([f.airline, f.flightNo].filter(Boolean).join(' ') || '未记录')}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">所属行程</div>
+          <div class="detail-v">${escapeHtml(this._tripName(f.tripId))}</div>
+        </div>
+      </div>
+
+      ${f.notes ? `<div class="detail-notes">${escapeHtml(f.notes)}</div>` : ''}
+
+      <div class="row-between" style="margin-top:auto;padding-top:10px">
+        <button type="button" id="btn-del-flt" class="btn-md btn-danger-ghost">删除航线</button>
+        <button type="button" id="btn-edit-flt" class="btn-md btn-primary">编辑航线</button>
+      </div>
+    `;
+
+    this.bodyEl.querySelector('#btn-edit-flt').addEventListener('click', () => {
+      this.openAddDrawer('flight', f);
+    });
+    this.bodyEl.querySelector('#btn-del-flt').addEventListener('click', () => {
+      if (!confirm(`确定删除航线 ${f.fromCode} → ${f.toCode} 吗？`)) return;
+      store.deleteFlight(f.id);
+      toast('已删除航线', 'info');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+
+  async openPoiInspector(id) {
+    const p = store.data.pois.find((x) => x.id === id);
+    if (!p) return;
+    const typeName = p.type === 'hotel' ? '入住酒店' : p.type === 'restaurant' ? '去过餐馆' : '城镇与乡村打卡';
+    this.open(typeName);
+
+    const stars = '★'.repeat(p.rating || 0) + '☆'.repeat(Math.max(0, 5 - (p.rating || 0)));
+
+    this.bodyEl.innerHTML = `
+      <div class="detail-hero">
+        <div class="detail-badges">
+          <span class="sr-badge">${escapeHtml(p.subType || typeName)}</span>
+          ${p.priceTier ? `<span class="sr-badge mono">${escapeHtml(p.priceTier)}</span>` : ''}
+          ${p.nights ? `<span class="sr-badge mono">${p.nights} 晚</span>` : ''}
+        </div>
+        <h3 class="detail-title">${escapeHtml(p.name)}</h3>
+        <div class="detail-sub">${escapeHtml(p.address || `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`)}</div>
+        ${p.rating ? `<div style="color:#EAB308;font-size:15px;letter-spacing:2px">${stars}</div>` : ''}
+      </div>
+
+      <div class="detail-meta-grid">
+        <div class="detail-kv">
+          <div class="detail-k">日期</div>
+          <div class="detail-v mono">${escapeHtml(p.date || '未记录')}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-k">所属行程</div>
+          <div class="detail-v">${escapeHtml(this._tripName(p.tripId))}</div>
+        </div>
+      </div>
+
+      ${p.notes ? `<div class="detail-notes">${escapeHtml(p.notes)}</div>` : ''}
+
+      <div id="insp-photos" class="photo-grid"></div>
+
+      ${p.url ? `
+        <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer" class="btn-md btn-outline" style="text-decoration:none">
+          打开参考链接 (Google Maps / Tabelog) ↗
+        </a>
+      ` : ''}
+
+      <div class="row-between" style="margin-top:auto;padding-top:10px">
+        <button type="button" id="btn-del-poi" class="btn-md btn-danger-ghost">删除记录</button>
+        <button type="button" id="btn-edit-poi" class="btn-md btn-primary">编辑详情</button>
+      </div>
+    `;
+
+    // Async load photos from IndexedDB / private GitHub repo
+    const photoHost = this.bodyEl.querySelector('#insp-photos');
+    if (Array.isArray(p.photos) && p.photos.length) {
+      for (const ph of p.photos) {
+        const src = await resolvePhotoUrl(ph);
+        if (!src) continue;
+        const wrap = document.createElement('div');
+        wrap.className = 'photo-thumb';
+        wrap.style.cursor = 'zoom-in';
+        wrap.innerHTML = `<img src="${src}" alt="${escapeHtml(p.name)}" />`;
+        wrap.addEventListener('click', () => {
+          const w = window.open();
+          if (w) w.document.write(`<img src="${src}" style="max-width:100%;height:auto;display:block;margin:0 auto" />`);
+        });
+        photoHost.appendChild(wrap);
+      }
+    }
+
+    this.bodyEl.querySelector('#btn-edit-poi').addEventListener('click', () => {
+      this.openAddDrawer(p.type, p);
+    });
+    this.bodyEl.querySelector('#btn-del-poi').addEventListener('click', () => {
+      if (!confirm(`确定删除「${p.name}」吗？`)) return;
+      store.deletePoi(p.id);
+      toast('已删除地点记录', 'info');
+      this.close();
+      this.onAfterChange?.();
+    });
+  }
+}
