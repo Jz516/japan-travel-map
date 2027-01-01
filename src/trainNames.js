@@ -139,8 +139,12 @@ export const JAPAN_TRAINS = [
  *      "Thunderbird #15" -> { base: "Thunderbird", num: "15" }
  */
 export function splitTrainQuery(raw) {
-  const s = String(raw || '').trim();
-  // Don't strip "4047" from "Two Stars 4047" or "36" from "36+3"
+  let s = String(raw || '').trim();
+  // Strip parenthetical destinations like "Lilac 44 (Sapporo)"
+  s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  // Strip common English/Japanese service prefixes copied from Google Maps / Apple Maps / Navitime
+  s = s.replace(/^(?:jr\s+)?(?:limited\s+express|ltd\.?\s*exp\.?|super\s+express|sleeper\s+limited\s+express|shinkansen|express|exp\.?|特急|寝台特急|新幹線)\s+/i, '').trim();
+  // Extract optional trailing train number (avoid stripping "4047" from "Two Stars 4047")
   const m = s.match(/^(.*?)\s*(?:#|No\.?\s*|第)?(\d{1,3})\s*(?:号)?$/i);
   if (m && m[1].trim().length >= 2) {
     return { base: m[1].trim(), num: m[2] };
@@ -195,7 +199,7 @@ export function searchTrainServices(rawQuery, { onlyCrossLine = false, limit = 1
     } else if (enNorms.some((e) => e.startsWith(qLower)) || jaNorm.startsWith(qNorm) || zhNorm.startsWith(qNorm)) {
       rank = 1;
     } else if (
-      enNorms.some((e) => e.includes(qLower)) ||
+      enNorms.some((e) => e.includes(qLower) || (e.length >= 4 && qLower.includes(e))) ||
       jaNorm.includes(qNorm) ||
       zhNorm.includes(qNorm) ||
       corNorm.includes(qNorm)
