@@ -4,7 +4,7 @@
  * Supports automatic train-number preservation: e.g., "Hida 5" -> "ひだ 5号", "Nozomi 24" -> "のぞみ 24号".
  */
 
-import { normalizeQuery } from './utils.js?v=8';
+import { normalizeQuery } from './utils.js?v=9';
 
 export const JAPAN_TRAINS = [
   // ==================== CONVENTIONAL / LOCAL / RAPID SERVICE TYPES (在来线通用种别) ====================
@@ -21,8 +21,28 @@ export const JAPAN_TRAINS = [
   { ja: '区間急行', prefix: '在来線', en: ['Section Express', 'Kukan Kyuko'], zh: '区间急行', kind: 'private', operator: '各社私鉄', corridor: '私鉄 区間急行', stops: null, avoidShinkansen: true },
   { ja: '快速特急', prefix: '私鉄', en: ['Rapid Limited Express', 'Kaitoku', 'Kaisoku Tokkyu'], zh: '快速特急 / 快特', kind: 'private', operator: '京急・阪急・京阪等', corridor: '私鉄 快速特急・快特', stops: null, avoidShinkansen: true },
   { ja: 'アクセス特急', prefix: '京成', en: ['Access Express'], zh: 'Access 特急', kind: 'private', operator: '京成電鉄', corridor: '成田スカイアクセス線', stops: ['成田空港', '押上'], avoidShinkansen: true },
-  { ja: '湘南新宿ライン', prefix: '在来線', en: ['Shonan-Shinjuku Line', 'Shonan Shinjuku'], zh: '湘南新宿线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・山手貨物・横須賀・東海道線', stops: ['大宮', '新宿', '横浜', '鎌倉'], avoidShinkansen: true },
-  { ja: '上野東京ライン', prefix: '在来線', en: ['Ueno-Tokyo Line', 'Ueno Tokyo'], zh: '上野东京线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・東海道線', stops: ['大宮', '上野', '東京', '横浜', '熱海'], avoidShinkansen: true },
+  { ja: '湘南新宿ライン', prefix: 'JR', en: ['Shonan-Shinjuku Line', 'Shonan Shinjuku'], zh: '湘南新宿线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・山手貨物・横須賀・東海道線', stops: ['大宮', '新宿', '横浜', '鎌倉'], avoidShinkansen: true },
+  { ja: '上野東京ライン', prefix: 'JR', en: ['Ueno-Tokyo Line', 'Ueno Tokyo'], zh: '上野东京线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・東海道線', stops: ['大宮', '上野', '東京', '横浜', '熱海'], avoidShinkansen: true },
+
+  // ==================== MAJOR PASSENGER OPERATING LINES (N02正式路線の運転系統・愛称) ====================
+  { ja: '京浜東北線・根岸線', prefix: 'JR', en: ['Keihin-Tohoku Line', 'Keihin Tohoku', 'Keihin-Tohoku', 'Negishi Line'], zh: '京滨东北线 / 根岸线', kind: 'jr', operator: 'JR東日本', corridor: '東北・東海道・根岸線', stops: ['大宮', '上野', '東京', '品川', '横浜', '桜木町', '大船'], avoidShinkansen: true },
+  { ja: '埼京線', prefix: 'JR', en: ['Saikyo Line', 'Saikyo'], zh: '埼京线', kind: 'jr', operator: 'JR東日本', corridor: '東北・赤羽・山手線', stops: ['大宮', '池袋', '新宿', '渋谷', '大崎'], avoidShinkansen: true },
+  { ja: '宇都宮線', prefix: 'JR', en: ['Utsunomiya Line', 'Utsunomiya'], zh: '宇都宫线 (东北本线)', kind: 'jr', operator: 'JR東日本', corridor: '東北本線', stops: ['東京', '上野', '大宮', '宇都宮'], avoidShinkansen: true },
+  { ja: '中央・総武線各駅停車', prefix: 'JR', en: ['Chuo-Sobu Line', 'Chuo Sobu', 'Sobu Local'], zh: '中央·总武线各站停车', kind: 'jr', operator: 'JR東日本', corridor: '中央・総武線', stops: ['三鷹', '新宿', '秋葉原', '千葉'], avoidShinkansen: true },
+  { ja: '横須賀・総武快速線', prefix: 'JR', en: ['Yokosuka-Sobu Line', 'Yokosuka Line', 'Sobu Rapid'], zh: '横须贺·总武快速线', kind: 'jr', operator: 'JR東日本', corridor: '総武・横須賀線', stops: ['千葉', '東京', '横浜', '鎌倉', '久里浜'], avoidShinkansen: true },
+  { ja: 'JR京都線', prefix: 'JR', en: ['JR Kyoto Line', 'Kyoto Line'], zh: 'JR京都线 (东海道本线)', kind: 'jr', operator: 'JR西日本', corridor: '東海道本線', stops: ['大阪', '新大阪', '京都'], avoidShinkansen: true },
+  { ja: 'JR神戸線', prefix: 'JR', en: ['JR Kobe Line', 'Kobe Line'], zh: 'JR神户线 (东海道·山阳本线)', kind: 'jr', operator: 'JR西日本', corridor: '東海道・山陽本線', stops: ['大阪', '三ノ宮', '姫路'], avoidShinkansen: true },
+  { ja: '琵琶湖線', prefix: 'JR', en: ['Biwako Line', 'Biwako'], zh: '琵琶湖线 (东海道·北陆本线)', kind: 'jr', operator: 'JR西日本', corridor: '東海道・北陸本線', stops: ['京都', '大津', '米原'], avoidShinkansen: true },
+  { ja: '大和路線', prefix: 'JR', en: ['Yamatoji Line', 'Yamatoji'], zh: '大和路线 (关西本线)', kind: 'jr', operator: 'JR西日本', corridor: '関西本線', stops: ['JR難波', '天王寺', '奈良'], avoidShinkansen: true },
+  { ja: 'JR宝塚線', prefix: 'JR', en: ['JR Takarazuka Line', 'Takarazuka Line'], zh: 'JR宝冢线 (福知山线)', kind: 'jr', operator: 'JR西日本', corridor: '東海道・福知山線', stops: ['大阪', '尼崎', '宝塚', '篠山口'], avoidShinkansen: true },
+  { ja: '学研都市線', prefix: 'JR', en: ['Gakkentoshi Line', 'Gakkentoshi'], zh: '学研都市线 (片町线)', kind: 'jr', operator: 'JR西日本', corridor: '片町線', stops: ['京橋', '木津'], avoidShinkansen: true },
+  { ja: '嵯峨野線', prefix: 'JR', en: ['Sagano Line', 'JR Sagano', 'Sagano'], zh: '嵯峨野线 (山阴本线)', kind: 'jr', operator: 'JR西日本', corridor: '山陰本線', stops: ['京都', '嵯峨嵐山', '亀岡', '園部'], avoidShinkansen: true },
+  { ja: 'JRゆめ咲線', prefix: 'JR', en: ['Yumesaki Line', 'JR Yumesaki', 'Sakurajima Line', 'USJ'], zh: 'JR梦咲线 (环球影城线)', kind: 'jr', operator: 'JR西日本', corridor: '桜島線', stops: ['西九条', 'ユニバーサルシティ', '桜島'], avoidShinkansen: true },
+  { ja: '瀬戸大橋線', prefix: 'JR', en: ['Seto-Ohashi Line', 'Seto Ohashi'], zh: '濑户大桥线', kind: 'jr', operator: 'JR西日本・JR四国', corridor: '宇野・本四備讃・予讃線', stops: ['岡山', '児島', '高松'], avoidShinkansen: true },
+  { ja: '東武スカイツリーライン', prefix: '東武', en: ['Tobu Skytree Line', 'Skytree Line'], zh: '东武晴空塔线 (伊势崎线)', kind: 'private', operator: '東武鉄道', corridor: '東武伊勢崎線', stops: ['浅草', '北千住', '東武動物公園'], avoidShinkansen: true },
+  { ja: 'つくばエクスプレス', prefix: 'TX', en: ['Tsukuba Express', 'TX'], zh: '筑波快线 (常磐新线)', kind: 'private', operator: '首都圏新都市鉄道', corridor: '常磐新線', stops: ['秋葉原', '北千住', 'つくば'], avoidShinkansen: true },
+  { ja: 'りんかい線', prefix: '東京臨海', en: ['Rinkai Line', 'Rinkai'], zh: '临海线 (台场)', kind: 'private', operator: '東京臨海高速鉄道', corridor: '臨海副都心線', stops: ['新木場', '大崎'], avoidShinkansen: true },
+  { ja: 'ゆりかもめ', prefix: '新交通', en: ['Yurikamome', 'Odaiba'], zh: '百合海鸥号 (台场)', kind: 'metro', operator: 'ゆりかもめ', corridor: '東京臨海新交通臨海線', stops: ['新橋', 'お台場海浜公園', '豊洲'], avoidShinkansen: true },
 
   // ==================== SHINKANSEN ====================
   { ja: 'のぞみ', prefix: '新幹線', en: ['Nozomi'], zh: '希望号', kind: 'shinkansen', operator: 'JR東海・JR西日本', corridor: '東海道・山陽新幹線', stops: ['東京', '新大阪', '博多'], avoidShinkansen: false },
@@ -186,8 +206,10 @@ export function formatJapaneseTrainName(train, num = '', includePrefix = false) 
  */
 export function searchTrainServices(rawQuery, { onlyCrossLine = false, limit = 16 } = {}) {
   const { base, num } = splitTrainQuery(rawQuery);
-  const qLower = base.toLowerCase().replace(/[\s\-:'’.]+/g, '');
-  const qNorm = normalizeQuery(base);
+  // Strip trailing "line" / "線" / "线" so "keihin-tohoku line" or "keihin-tohoku线" matches cleanly
+  const baseCleaned = base.replace(/\s*(?:line|線|线)$/i, '').trim() || base;
+  const qLower = baseCleaned.toLowerCase().replace(/[\s\-:'’.]+/g, '');
+  const qNorm = normalizeQuery(baseCleaned);
 
   const pool = onlyCrossLine && !qLower && !qNorm
     ? JAPAN_TRAINS.filter((t) => t.stops && t.stops.length >= 2)

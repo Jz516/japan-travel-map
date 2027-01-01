@@ -13,7 +13,7 @@ import {
   formatMuniName,
   greatCircleArc,
   escapeHtml
-} from './utils.js?v=8';
+} from './utils.js?v=9';
 
 const LEVEL_CODE = { none: 0, passed: 1, visited: 2, stayed: 3 };
 
