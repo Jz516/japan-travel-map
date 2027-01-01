@@ -4,14 +4,14 @@
  * - Rich Detail Inspectors (Municipality, Railway, Flight, Hotel/Restaurant/Place with WebP photo gallery)
  */
 
-import { store, savePhotoLocal } from './store.js?v=7';
-import { resolvePhotoUrl } from './githubSync.js?v=7';
-import { searchTrainServices } from './trainNames.js?v=7';
+import { store, savePhotoLocal } from './store.js?v=8';
+import { resolvePhotoUrl } from './githubSync.js?v=8';
+import { searchTrainServices } from './trainNames.js?v=8';
 import {
   searchJapanPlacesOnline,
   convertEnglishNameToJapanese,
   hasJapaneseChars
-} from './placeNames.js?v=7';
+} from './placeNames.js?v=8';
 import {
   normalizeQuery,
   escapeHtml,
@@ -22,7 +22,7 @@ import {
   polylineKm,
   uid,
   toast
-} from './utils.js?v=7';
+} from './utils.js?v=8';
 
 const SUBTYPES = {
   hotel: ['精品酒店', '温泉旅馆', '商务酒店', '民宿·町家', '青旅·胶囊', '其他住宿'],
@@ -293,9 +293,17 @@ export class DrawerController {
           </div>
         </div>
 
-        <div class="form-group">
-          <label>所属行程</label>
-          <select id="rail-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>所属行程</label>
+            <select id="rail-trip" class="select-input">${this._tripOptionsHtml(editing?.tripId || '')}</select>
+          </div>
+          <div class="form-group" style="justify-content:flex-end;">
+            <label style="display:flex;align-items:center;gap:7px;height:36px;cursor:pointer;font-weight:500;color:var(--ink-primary);">
+              <input id="rail-roundtrip" type="checkbox" ${editing?.roundTrip ? 'checked' : ''} />
+              <span>当日往返（计双倍里程）</span>
+            </label>
+          </div>
         </div>
 
         <div class="form-group">
@@ -330,17 +338,23 @@ export class DrawerController {
     const lePicker = host.querySelector('#rail-le-picker');
     const trainNameInput = host.querySelector('#rail-train-name');
     const trainSuggest = host.querySelector('#rail-train-suggest');
+    const roundTripChk = host.querySelector('#rail-roundtrip');
 
     const updatePreview = (fit = false) => {
       previewSub.textContent = '';
+      const isRT = Boolean(roundTripChk?.checked);
+      const arrow = isRT ? ' ⇄ ' : ' → ';
+      const kmLabel = (oneWayKm) =>
+        isRT ? `当日往返约 ${(oneWayKm * 2).toFixed(1)} km（单程 ${oneWayKm} km × 2）` : `真实轨道约 ${oneWayKm} km`;
+
       if (mode === 'manual') {
         host.querySelector('#manual-pt-count').textContent = String(manualCoords.length);
         this.mapEngine.setManualPoints(manualCoords);
         if (manualCoords.length >= 2) {
           resolvedKm = Number(polylineKm(manualCoords).toFixed(1));
           previewCard.classList.remove('hidden');
-          previewTitle.textContent = host.querySelector('#rail-manual-name').value.trim() || '自定义路线预览';
-          previewMeta.textContent = `${manualCoords.length} 个节点 · 约 ${resolvedKm} km`;
+          previewTitle.textContent = `${host.querySelector('#rail-manual-name').value.trim() || '自定义路线预览'}${isRT ? '（当日往返）' : ''}`;
+          previewMeta.textContent = `${manualCoords.length} 个节点 · ${kmLabel(resolvedKm)}`;
         } else {
           previewCard.classList.add('hidden');
         }
@@ -366,9 +380,9 @@ export class DrawerController {
         crossTraversedLines = res.traversedLines || [];
         this.mapEngine.setPreviewGeometry(res.geometry);
         previewCard.classList.remove('hidden');
-        const label = crossNameInput.value.trim() || `${clean[0]} → ${clean[clean.length - 1]}`;
-        previewTitle.textContent = `${label} · ${clean.join(' → ')}`;
-        previewMeta.textContent = `真实跨线轨道约 ${res.km} km · 跨越 ${crossTraversedLines.length} 条线路`;
+        const label = crossNameInput.value.trim() || `${clean[0]}${arrow}${clean[clean.length - 1]}`;
+        previewTitle.textContent = `${label} · ${clean.join(arrow)}`;
+        previewMeta.textContent = `${kmLabel(res.km)} · 跨越 ${crossTraversedLines.length} 条线路`;
         previewSub.textContent = `途径：${crossTraversedLines.join(' → ')}`;
         if (fit) {
           const bbox = this.mapEngine._computeFeatureBbox(res.geometry);
@@ -396,14 +410,16 @@ export class DrawerController {
       resolvedKm = res.km;
       this.mapEngine.setPreviewGeometry(res.geometry);
       previewCard.classList.remove('hidden');
-      previewTitle.textContent = `${selectedLine.n} · ${isFull ? '全线' : `${fromSt} → ${toSt}`}`;
-      previewMeta.textContent = `${selectedLine.o} · 真实轨道约 ${res.km} km`;
+      previewTitle.textContent = `${selectedLine.n} · ${isFull ? (isRT ? '全线往返' : '全线') : `${fromSt}${arrow}${toSt}`}`;
+      previewMeta.textContent = `${selectedLine.o} · ${kmLabel(res.km)}`;
 
       if (fit) {
         const bbox = this.mapEngine._computeFeatureBbox(res.geometry);
         if (bbox) this.mapEngine.fitBounds(bbox);
       }
     };
+
+    roundTripChk?.addEventListener('change', () => updatePreview(false));
 
     // --- Cross-Line Stops Builder ---
     const renderCrossStops = () => {
@@ -769,6 +785,7 @@ export class DrawerController {
 
     host.querySelector('#rail-form').addEventListener('submit', (e) => {
       e.preventDefault();
+      const isRoundTrip = Boolean(roundTripChk?.checked);
       if (mode === 'manual') {
         const name = host.querySelector('#rail-manual-name').value.trim();
         if (!name) return toast('请填写路线名称', 'error');
@@ -782,6 +799,7 @@ export class DrawerController {
           category: 'custom',
           customCoords: manualCoords,
           km: Number(polylineKm(manualCoords).toFixed(1)),
+          roundTrip: isRoundTrip,
           trainName: host.querySelector('#rail-train-name').value.trim(),
           date: host.querySelector('#rail-date').value,
           tripId: host.querySelector('#rail-trip').value,
@@ -795,7 +813,7 @@ export class DrawerController {
         if (!res) return toast('无法在所选车站间匹配连通轨道，请检查站名是否选自候选列表', 'error');
         const selectedCat = crossCatSelect?.value || crossCategory || 'limited_express';
         const fallbackPrefix = selectedCat === 'jr' ? '在来線' : selectedCat === 'shinkansen' ? '新幹線' : selectedCat === 'private' ? '私鉄' : '特急';
-        const displayName = crossNameInput.value.trim() || `${fallbackPrefix} ${cleanStops[0]} → ${cleanStops[cleanStops.length - 1]}`;
+        const displayName = crossNameInput.value.trim() || `${fallbackPrefix} ${cleanStops[0]} ${isRoundTrip ? '⇄' : '→'} ${cleanStops[cleanStops.length - 1]}`;
         store.upsertRailway({
           id: editing?.id,
           mode: 'crossline',
@@ -809,6 +827,7 @@ export class DrawerController {
           avoidShinkansen: avoidS,
           traversedLines: res.traversedLines,
           km: res.km,
+          roundTrip: isRoundTrip,
           trainName: host.querySelector('#rail-train-name').value.trim(),
           date: host.querySelector('#rail-date').value,
           tripId: host.querySelector('#rail-trip').value,
@@ -837,6 +856,7 @@ export class DrawerController {
           toStation: isFull ? selectedLine.s[selectedLine.s.length - 1]?.[0] || '' : toSt,
           fullLine: isFull,
           km: res?.km || resolvedKm,
+          roundTrip: isRoundTrip,
           trainName: host.querySelector('#rail-train-name').value.trim(),
           date: host.querySelector('#rail-date').value,
           tripId: host.querySelector('#rail-trip').value,
@@ -1462,13 +1482,19 @@ export class DrawerController {
     if (!r) return;
     this.open('铁路乘车记录');
 
+    const arrow = r.roundTrip ? ' ⇄ ' : ' → ';
     const segText = r.customCoords?.length
-      ? '自定义手绘路线'
+      ? `自定义手绘路线${r.roundTrip ? '（当日往返）' : ''}`
       : r.stops?.length >= 2
-        ? r.stops.join(' → ')
+        ? r.stops.join(arrow)
         : r.fullLine
-          ? `全线 (${r.fromStation || ''} ↔ ${r.toStation || ''})`
-          : `${r.fromStation} → ${r.toStation}`;
+          ? `${r.roundTrip ? '全线当日往返' : '全线'} (${r.fromStation || ''} ↔ ${r.toStation || ''})`
+          : `${r.fromStation}${arrow}${r.toStation}`;
+
+    const totalKm = r.km ? (r.roundTrip ? Number((r.km * 2).toFixed(1)) : r.km) : 0;
+    const kmDisplay = totalKm
+      ? (r.roundTrip ? `${totalKm} km (单程 ${r.km}×2)` : `${totalKm} km`)
+      : '-';
 
     const traversedHtml = Array.isArray(r.traversedLines) && r.traversedLines.length
       ? `<div class="detail-kv" style="grid-column:1 / -1">
@@ -1482,6 +1508,7 @@ export class DrawerController {
         <div class="detail-badges">
           <span class="sr-badge">${escapeHtml(RAIL_CAT_LABEL[r.category] || '铁路')}</span>
           <span class="sr-badge">${escapeHtml(r.operator || '')}</span>
+          ${r.roundTrip ? `<span class="sr-badge" style="background:var(--accent-matcha-soft);color:var(--accent-matcha)">当日往返</span>` : ''}
         </div>
         <h3 class="detail-title">${escapeHtml(r.lineName)}</h3>
         <div class="detail-sub">${escapeHtml(segText)}</div>
@@ -1490,7 +1517,7 @@ export class DrawerController {
       <div class="detail-meta-grid">
         <div class="detail-kv">
           <div class="detail-k">轨道里程</div>
-          <div class="detail-v mono">${r.km ? `${r.km} km` : '-'}</div>
+          <div class="detail-v mono">${escapeHtml(kmDisplay)}</div>
         </div>
         <div class="detail-kv">
           <div class="detail-k">乘坐日期</div>

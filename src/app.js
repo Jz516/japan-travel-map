@@ -2,12 +2,12 @@
  * 日本行记 · TabiLog — Main Application Controller
  */
 
-import { store } from './store.js?v=7';
-import { RailEngine } from './railEngine.js?v=7';
-import { JapanMapEngine } from './mapEngine.js?v=7';
-import { DrawerController } from './drawer.js?v=7';
-import { searchTrainServices } from './trainNames.js?v=7';
-import { expandSearchTerms, searchJapanPlacesOnline } from './placeNames.js?v=7';
+import { store } from './store.js?v=8';
+import { RailEngine } from './railEngine.js?v=8';
+import { JapanMapEngine } from './mapEngine.js?v=8';
+import { DrawerController } from './drawer.js?v=8';
+import { searchTrainServices } from './trainNames.js?v=8';
+import { expandSearchTerms, searchJapanPlacesOnline } from './placeNames.js?v=8';
 import {
   getSyncConfig,
   saveSyncConfig,
@@ -15,8 +15,8 @@ import {
   isSyncConfigured,
   pullFromGitHub,
   pushToGitHub
-} from './githubSync.js?v=7';
-import { normalizeQuery, escapeHtml, toast } from './utils.js?v=7';
+} from './githubSync.js?v=8';
+import { normalizeQuery, escapeHtml, toast } from './utils.js?v=8';
 
 const LEVEL_LABEL = {
   stayed: '住宿过夜',
@@ -515,11 +515,12 @@ class TabiLogApp {
     document.getElementById('stat-city-count').textContent = String(cityCount);
     document.getElementById('stat-rural-count').textContent = String(ruralCount);
 
-    // Railways
+    // Railways (round-trip counts double mileage & 2 rides)
     const rails = (data.railways || []).filter(matchTrip);
-    const railKm = rails.reduce((s, r) => s + (Number(r.km) || 0), 0);
+    const railKm = rails.reduce((s, r) => s + (Number(r.km) || 0) * (r.roundTrip ? 2 : 1), 0);
+    const railRides = rails.reduce((s, r) => s + (r.roundTrip ? 2 : 1), 0);
     document.getElementById('stat-rail-km').textContent = Math.round(railKm).toLocaleString();
-    document.getElementById('stat-rail-count').textContent = String(rails.length);
+    document.getElementById('stat-rail-count').textContent = String(railRides);
 
     // Flights
     const flights = (data.flights || []).filter(matchTrip);
@@ -546,20 +547,23 @@ class TabiLogApp {
 
     if (cat === 'all' || cat === 'railway') {
       for (const r of data.railways.filter(matchTrip)) {
+        const arrow = r.roundTrip ? ' ⇄ ' : ' → ';
         const sub = r.stops?.length >= 2
-          ? r.stops.join(' → ')
+          ? r.stops.join(arrow)
           : r.fullLine
-            ? '全线'
+            ? (r.roundTrip ? '全线往返' : '全线')
             : r.customCoords?.length
-              ? '自定义'
-              : `${r.fromStation} → ${r.toStation}`;
+              ? (r.roundTrip ? '自定义往返' : '自定义')
+              : `${r.fromStation}${arrow}${r.toStation}`;
+        const dispKm = r.roundTrip ? Number(((r.km || 0) * 2).toFixed(1)) : (r.km || 0);
         const isLE = r.category === 'limited_express';
+        const isJR = r.category === 'jr';
         rows.push({
           title: r.lineName,
-          sub: `${sub} · ${r.km || 0} km`,
-          badge: isLE ? '特急' : '铁路',
-          badgeBg: isLE ? 'rgba(180,83,9,0.11)' : 'rgba(29,78,216,0.10)',
-          badgeColor: isLE ? '#B45309' : '#1D4ED8',
+          sub: `${sub} · ${r.roundTrip ? '往返 ' : ''}${dispKm} km`,
+          badge: isLE ? '特急' : isJR ? '在来线' : '铁路',
+          badgeBg: isLE ? 'rgba(180,83,9,0.11)' : isJR ? 'rgba(5,150,105,0.11)' : 'rgba(29,78,216,0.10)',
+          badgeColor: isLE ? '#B45309' : isJR ? '#059669' : '#1D4ED8',
           date: r.date || '',
           searchText: `${r.lineName} ${r.fromStation || ''} ${r.toStation || ''} ${(r.traversedLines || []).join(' ')} ${r.notes || ''}`,
           onClick: () => {

@@ -5,7 +5,7 @@
  * - Live OpenStreetMap Nominatim multilingual lookup (returns official Japanese name + Japanese address + exact GPS)
  */
 
-import { normalizeQuery } from './utils.js?v=7';
+import { normalizeQuery } from './utils.js?v=8';
 
 // Comprehensive Romaji / English -> Japanese Kanji / Kana mapping
 export const EN_TO_JP_GEO = {

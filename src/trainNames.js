@@ -4,7 +4,7 @@
  * Supports automatic train-number preservation: e.g., "Hida 5" -> "ひだ 5号", "Nozomi 24" -> "のぞみ 24号".
  */
 
-import { normalizeQuery } from './utils.js?v=7';
+import { normalizeQuery } from './utils.js?v=8';
 
 export const JAPAN_TRAINS = [
   // ==================== CONVENTIONAL / LOCAL / RAPID SERVICE TYPES (在来线通用种别) ====================
