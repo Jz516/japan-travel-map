@@ -4,14 +4,14 @@
  * - Rich Detail Inspectors (Municipality, Railway, Flight, Hotel/Restaurant/Place with WebP photo gallery)
  */
 
-import { store, savePhotoLocal } from './store.js';
-import { resolvePhotoUrl } from './githubSync.js';
-import { searchTrainServices } from './trainNames.js';
+import { store, savePhotoLocal } from './store.js?v=7';
+import { resolvePhotoUrl } from './githubSync.js?v=7';
+import { searchTrainServices } from './trainNames.js?v=7';
 import {
   searchJapanPlacesOnline,
   convertEnglishNameToJapanese,
   hasJapaneseChars
-} from './placeNames.js';
+} from './placeNames.js?v=7';
 import {
   normalizeQuery,
   escapeHtml,
@@ -22,7 +22,7 @@ import {
   polylineKm,
   uid,
   toast
-} from './utils.js';
+} from './utils.js?v=7';
 
 const SUBTYPES = {
   hotel: ['精品酒店', '温泉旅馆', '商务酒店', '民宿·町家', '青旅·胶囊', '其他住宿'],

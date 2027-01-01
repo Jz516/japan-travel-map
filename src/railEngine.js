@@ -5,8 +5,8 @@
  *   seamlessly routing Limited Express trains across multiple regional JR main lines & through-service private lines!
  */
 
-import { haversineKm, polylineKm, normalizeQuery } from './utils.js';
-import { expandSearchTerms } from './placeNames.js';
+import { haversineKm, polylineKm, normalizeQuery } from './utils.js?v=7';
+import { expandSearchTerms } from './placeNames.js?v=7';
 
 export const LIMITED_EXPRESS_PRESETS = [
   { name: '特急 踊り子 / サフィール踊り子', stops: ['東京', '伊豆急下田'], operator: 'JR東日本・伊豆急行', avoidShinkansen: true },

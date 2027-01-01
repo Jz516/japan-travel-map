@@ -2,12 +2,12 @@
  * 日本行记 · TabiLog — Main Application Controller
  */
 
-import { store } from './store.js';
-import { RailEngine } from './railEngine.js';
-import { JapanMapEngine } from './mapEngine.js';
-import { DrawerController } from './drawer.js';
-import { searchTrainServices } from './trainNames.js';
-import { expandSearchTerms, searchJapanPlacesOnline } from './placeNames.js';
+import { store } from './store.js?v=7';
+import { RailEngine } from './railEngine.js?v=7';
+import { JapanMapEngine } from './mapEngine.js?v=7';
+import { DrawerController } from './drawer.js?v=7';
+import { searchTrainServices } from './trainNames.js?v=7';
+import { expandSearchTerms, searchJapanPlacesOnline } from './placeNames.js?v=7';
 import {
   getSyncConfig,
   saveSyncConfig,
@@ -15,8 +15,8 @@ import {
   isSyncConfigured,
   pullFromGitHub,
   pushToGitHub
-} from './githubSync.js';
-import { normalizeQuery, escapeHtml, toast } from './utils.js';
+} from './githubSync.js?v=7';
+import { normalizeQuery, escapeHtml, toast } from './utils.js?v=7';
 
 const LEVEL_LABEL = {
   stayed: '住宿过夜',
