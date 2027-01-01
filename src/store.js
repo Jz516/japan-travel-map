@@ -3,7 +3,7 @@
  * Includes clean Starter Demo dataset so users can preview the high-granularity map immediately.
  */
 
-import { uid } from './utils.js?v=9';
+import { uid } from './utils.js?v=10';
 
 const STORAGE_KEY = 'tabilog_japan_data_v1';
 const DIRTY_KEY = 'tabilog_japan_dirty_v1';

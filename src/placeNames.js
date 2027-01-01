@@ -5,7 +5,7 @@
  * - Live OpenStreetMap Nominatim multilingual lookup (returns official Japanese name + Japanese address + exact GPS)
  */
 
-import { normalizeQuery } from './utils.js?v=9';
+import { normalizeQuery } from './utils.js?v=10';
 
 // Comprehensive Romaji / English -> Japanese Kanji / Kana mapping
 export const EN_TO_JP_GEO = {
@@ -36,8 +36,10 @@ export const EN_TO_JP_GEO = {
   'hanedaairport': '羽田空港', 'naritaairport': '成田空港',
 
   // --- Kanto & Izu / Fuji ---
-  'yokohama': '横浜', 'kawasaki': '川崎', 'kamakura': '鎌倉', 'fujisawa': '藤沢',
-  'enoshima': '江ノ島', 'zushi': '逗子', 'hayama': '葉山', 'yokosuka': '横須賀',
+  'yokohama': '横浜', 'minatomirai': 'みなとみらい', 'minatomirai21': 'みなとみらい',
+  'sakuragicho': '桜木町', 'motomachi': '元町・中華街', 'chinatown': '元町・中華街',
+  'kawasaki': '川崎', 'kamakura': '鎌倉', 'fujisawa': '藤沢',
+  'enoshima': '江ノ島', 'shichirigahama': '七里ヶ浜', 'yuigahama': '由比ヶ浜', 'zushi': '逗子', 'hayama': '葉山', 'yokosuka': '横須賀',
   'odawara': '小田原', 'hakone': '箱根', 'hakoneyumoto': '箱根湯本', 'gora': '強羅',
   'yugawara': '湯河原', 'atami': '熱海', 'ito': '伊東', 'izu': '伊豆', 'shimoda': '下田',
   'izukyushimoda': '伊豆急下田', 'shuzenji': '修善寺', 'mishima': '三島', 'numazu': '沼津',
@@ -47,6 +49,9 @@ export const EN_TO_JP_GEO = {
   'utsunomiya': '宇都宮', 'nasu': '那須', 'nasushiobara': '那須塩原', 'mashiko': '益子',
   'kusatsu': '草津', 'ikaho': '伊香保', 'minakami': 'みなかみ', 'takasaki': '高崎',
   'kawagoe': '川越', 'chichibu': '秩父', 'omiya': '大宮', 'maihama': '舞浜', 'urayasu': '浦安',
+  'tsukuba': 'つくば', 'skytree': 'とうきょうスカイツリー', 'disney': '東京ディズニー', 'disneyland': '東京ディズニーランド', 'disneysea': '東京ディズニーシー',
+  'rinku': 'りんくう', 'rinkutown': 'りんくうタウン', 'tomamu': 'トマム', 'galayuzawa': 'ガーラ湯沢',
+  'universalcity': 'ユニバーサルシティ', 'universalstudios': 'ユニバーサルシティ', 'usj': 'ユニバーサルシティ',
   'mito': '水戸', 'hitachi': '日立', 'choshi': '銚子', 'kamogawa': '鴨川',
 
   // --- Hokkaido ---
@@ -203,6 +208,57 @@ const HOTEL_BRAND_EN_TO_JP = [
   [/\bKagaya\b/i, '加賀屋']
 ];
 
+// Chinese common names -> Japanese Hiragana / Katakana / Special-Kanji station & place names
+const CN_PHRASE_TO_JP = {
+  '港未来': 'みなとみらい',
+  '港未来21': 'みなとみらい',
+  '横滨港未来': 'みなとみらい',
+  '晴空塔': 'とうきょうスカイツリー',
+  '东京晴空塔': 'とうきょうスカイツリー',
+  '天空树': 'とうきょうスカイツリー',
+  '环球影城': 'ユニバーサルシティ',
+  '大阪环球影城': 'ユニバーサルシティ',
+  '迪士尼': '東京ディズニー',
+  '迪士尼乐园': '東京ディズニーランド',
+  '迪士尼海洋': '東京ディズニーシー',
+  '台场': 'お台場',
+  '御台场': 'お台場',
+  '临空城': 'りんくうタウン',
+  '临空镇': 'りんくうタウン',
+  '二世谷': 'ニセコ',
+  '新雪谷': 'ニセコ',
+  '托马姆': 'トマム',
+  '筑波': 'つくば',
+  '埼玉新都心': 'さいたま新都心',
+  '磐城': 'いわき',
+  '芦原': 'あわら',
+  '芦原温泉': 'あわら温泉',
+  '豪斯登堡': 'ハウステンボス',
+  '汤布院': '由布院',
+  '江之岛': '江ノ島',
+  '七里滨': '七里ヶ浜',
+  '由比滨': '由比ヶ浜',
+  '自由之丘': '自由が丘',
+  '自由丘': '自由が丘',
+  '霞关': '霞ヶ関',
+  '市谷': '市ヶ谷',
+  '千驮谷': '千駄ヶ谷',
+  '茅崎': '茅ヶ崎',
+  '三宫': '三ノ宮',
+  '三之宫': '三ノ宮',
+  '羽田机场': '羽田空港',
+  '成田机场': '成田空港',
+  '关西机场': '関西空港',
+  '关西国际机场': '関西空港',
+  '新千岁机场': '新千歳空港',
+  '中部机场': '中部国際空港',
+  '中部国际机场': '中部国際空港',
+  '福冈机场': '福岡空港',
+  '那霸机场': '那覇空港',
+  '机场': '空港',
+  'gala汤泽': 'ガーラ湯沢'
+};
+
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
 
 export function hasJapaneseChars(str) {
@@ -211,7 +267,7 @@ export function hasJapaneseChars(str) {
 
 /**
  * Expand a search query (English/Romaji/Chinese/Japanese) into normalized Japanese terms
- * so all local search bars (municipalities, stations, railway lines) match English input seamlessly!
+ * so all local search bars (municipalities, stations, railway lines) match English & Chinese input seamlessly!
  */
 export function expandSearchTerms(rawQuery) {
   const raw = String(rawQuery || '').trim();
@@ -219,6 +275,25 @@ export function expandSearchTerms(rawQuery) {
   const terms = new Set();
   const baseNorm = normalizeQuery(raw);
   if (baseNorm) terms.add(baseNorm);
+
+  // Strip trailing Chinese "站" / Japanese "駅" when matching station names (e.g. "港未来站" -> "港未来")
+  const rawNoStn = raw.replace(/[站駅]$/, '').trim();
+  if (rawNoStn && rawNoStn !== raw) {
+    terms.add(normalizeQuery(rawNoStn));
+  }
+
+  // Chinese phrase -> Japanese Kana / special-kanji mapping (e.g. "港未来" -> "みなとみらい", "关西机场" -> "関西空港")
+  const lowerRaw = rawNoStn.toLowerCase().replace(/\s+/g, '');
+  if (CN_PHRASE_TO_JP[lowerRaw]) {
+    terms.add(CN_PHRASE_TO_JP[lowerRaw]);
+  }
+  for (const [cn, jp] of Object.entries(CN_PHRASE_TO_JP)) {
+    if (lowerRaw.includes(cn)) {
+      terms.add(jp);
+      const replaced = lowerRaw.replace(cn, jp);
+      terms.add(normalizeQuery(replaced));
+    }
+  }
 
   // Full compact English lookup (e.g. "Shin-Osaka" -> "shinosaka" -> "新大阪")
   const compactEn = raw.toLowerCase().replace(/[\s\-_'’.,]+/g, '');

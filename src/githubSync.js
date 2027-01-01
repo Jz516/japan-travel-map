@@ -5,7 +5,7 @@
  * - Uploads compressed WebP photos to photos/<id>.webp in the private repo and caches in IndexedDB
  */
 
-import { getPhotoLocal, savePhotoLocal } from './store.js?v=9';
+import { getPhotoLocal, savePhotoLocal } from './store.js?v=10';
 
 const GH_CFG_KEY = 'tabilog_gh_config_v1';
 
