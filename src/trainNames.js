@@ -7,6 +7,23 @@
 import { normalizeQuery } from './utils.js';
 
 export const JAPAN_TRAINS = [
+  // ==================== CONVENTIONAL / LOCAL / RAPID SERVICE TYPES (在来线通用种别) ====================
+  { ja: '普通', prefix: '在来線', en: ['Local', 'Futsu', 'Kakueki', 'All Stops', 'Ordinary'], zh: '普通列车 (在来线/各站停车)', kind: 'jr', operator: 'JR / 各社在来線', corridor: '在来線 普通・各駅停車', stops: null, avoidShinkansen: true },
+  { ja: '各駅停車', prefix: '在来線', en: ['Local (All Stops)', 'Kakueki Teisha', 'Local'], zh: '各站停车 (在来线)', kind: 'jr', operator: 'JR / 私鉄・地下鉄', corridor: '在来線 各駅停車', stops: null, avoidShinkansen: true },
+  { ja: '快速', prefix: '在来線', en: ['Rapid', 'Kaisoku'], zh: '快速列车 (在来线)', kind: 'jr', operator: 'JR / 各社在来線', corridor: '在来線 快速', stops: null, avoidShinkansen: true },
+  { ja: '新快速', prefix: '在来線', en: ['Special Rapid', 'New Rapid', 'Shinkaisoku'], zh: '新快速 (JR西日本/东海)', kind: 'jr', operator: 'JR西日本・JR東海', corridor: '山陽・東海道・湖西・北陸線', stops: ['姫路', '大阪', '京都', '敦賀'], avoidShinkansen: true },
+  { ja: '特別快速', prefix: '在来線', en: ['Special Rapid', 'Tokubetsu Kaisoku', 'Tokukai'], zh: '特别快速 (在来线)', kind: 'jr', operator: 'JR東日本・JR東海', corridor: '中央線・湘南新宿・東海道線', stops: null, avoidShinkansen: true },
+  { ja: '区間快速', prefix: '在来線', en: ['Section Rapid', 'Semi-Rapid', 'Sub-Rapid', 'Kukan Kaisoku'], zh: '区间快速 (在来线)', kind: 'jr', operator: 'JR / 各社在来線', corridor: '在来線 区間快速', stops: null, avoidShinkansen: true },
+  { ja: '通勤快速', prefix: '在来線', en: ['Commuter Rapid', 'Tsukin Kaisoku'], zh: '通勤快速 (在来线)', kind: 'jr', operator: 'JR / 各社在来線', corridor: '在来線 通勤快速', stops: null, avoidShinkansen: true },
+  { ja: '準急', prefix: '在来線', en: ['Semi-Express', 'Semi Express', 'Junkyuu', 'Junkyu'], zh: '准急 (私铁/在来线)', kind: 'private', operator: '各社私鉄', corridor: '私鉄 準急', stops: null, avoidShinkansen: true },
+  { ja: '急行', prefix: '在来線', en: ['Express', 'Kyuko', 'Kyuukou'], zh: '急行 (私铁/在来线)', kind: 'private', operator: '各社私鉄・JR', corridor: '在来線・私鉄 急行', stops: null, avoidShinkansen: true },
+  { ja: '快速急行', prefix: '在来線', en: ['Rapid Express', 'Kaisoku Kyuko'], zh: '快速急行', kind: 'private', operator: '各社私鉄', corridor: '私鉄 快速急行', stops: null, avoidShinkansen: true },
+  { ja: '区間急行', prefix: '在来線', en: ['Section Express', 'Kukan Kyuko'], zh: '区间急行', kind: 'private', operator: '各社私鉄', corridor: '私鉄 区間急行', stops: null, avoidShinkansen: true },
+  { ja: '快速特急', prefix: '私鉄', en: ['Rapid Limited Express', 'Kaitoku', 'Kaisoku Tokkyu'], zh: '快速特急 / 快特', kind: 'private', operator: '京急・阪急・京阪等', corridor: '私鉄 快速特急・快特', stops: null, avoidShinkansen: true },
+  { ja: 'アクセス特急', prefix: '京成', en: ['Access Express'], zh: 'Access 特急', kind: 'private', operator: '京成電鉄', corridor: '成田スカイアクセス線', stops: ['成田空港', '押上'], avoidShinkansen: true },
+  { ja: '湘南新宿ライン', prefix: '在来線', en: ['Shonan-Shinjuku Line', 'Shonan Shinjuku'], zh: '湘南新宿线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・山手貨物・横須賀・東海道線', stops: ['大宮', '新宿', '横浜', '鎌倉'], avoidShinkansen: true },
+  { ja: '上野東京ライン', prefix: '在来線', en: ['Ueno-Tokyo Line', 'Ueno Tokyo'], zh: '上野东京线 (在来线直通)', kind: 'jr', operator: 'JR東日本', corridor: '東北・東海道線', stops: ['大宮', '上野', '東京', '横浜', '熱海'], avoidShinkansen: true },
+
   // ==================== SHINKANSEN ====================
   { ja: 'のぞみ', prefix: '新幹線', en: ['Nozomi'], zh: '希望号', kind: 'shinkansen', operator: 'JR東海・JR西日本', corridor: '東海道・山陽新幹線', stops: ['東京', '新大阪', '博多'], avoidShinkansen: false },
   { ja: 'ひかり', prefix: '新幹線', en: ['Hikari'], zh: '光号', kind: 'shinkansen', operator: 'JR東海・JR西日本', corridor: '東海道・山陽新幹線', stops: ['東京', '京都', '新大阪'], avoidShinkansen: false },
@@ -142,8 +159,8 @@ export function splitTrainQuery(raw) {
   let s = String(raw || '').trim();
   // Strip parenthetical destinations like "Lilac 44 (Sapporo)"
   s = s.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
-  // Strip common English/Japanese service prefixes copied from Google Maps / Apple Maps / Navitime
-  s = s.replace(/^(?:jr\s+)?(?:limited\s+express|ltd\.?\s*exp\.?|super\s+express|sleeper\s+limited\s+express|shinkansen|express|exp\.?|特急|寝台特急|新幹線)\s+/i, '').trim();
+  // Strip common English/Japanese service prefixes ONLY when followed by a train name (not a bare number like "Express 5")
+  s = s.replace(/^(?:jr\s+)?(?:limited\s+express|ltd\.?\s*exp\.?|super\s+express|sleeper\s+limited\s+express|shinkansen|express|exp\.?|特急|寝台特急|新幹線)\s+(?=[A-Za-z\u3040-\u30ff\u3400-\u9fff])/i, '').trim();
   // Extract optional trailing train number (avoid stripping "4047" from "Two Stars 4047")
   const m = s.match(/^(.*?)\s*(?:#|No\.?\s*|第)?(\d{1,3})\s*(?:号)?$/i);
   if (m && m[1].trim().length >= 2) {
@@ -172,7 +189,9 @@ export function searchTrainServices(rawQuery, { onlyCrossLine = false, limit = 1
   const qLower = base.toLowerCase().replace(/[\s\-:'’.]+/g, '');
   const qNorm = normalizeQuery(base);
 
-  const pool = onlyCrossLine ? JAPAN_TRAINS.filter((t) => t.stops && t.stops.length >= 2) : JAPAN_TRAINS;
+  const pool = onlyCrossLine && !qLower && !qNorm
+    ? JAPAN_TRAINS.filter((t) => t.stops && t.stops.length >= 2)
+    : JAPAN_TRAINS;
   if (!qLower && !qNorm) {
     return pool.slice(0, limit).map((train) => ({
       train,

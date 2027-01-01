@@ -332,21 +332,22 @@ class TabiLogApp {
         }
       }
 
-      // 2.5 English/Chinese/Japanese Train Services (Shinkansen & Limited Express -> auto Japanese name + route)
+      // 2.5 English/Chinese/Japanese Train Services (Shinkansen, Limited Express & Local/Rapid -> auto Japanese name + route)
       const trainHits = searchTrainServices(raw, { onlyCrossLine: true, limit: 5 });
       for (const h of trainHits) {
+        const hasStops = h.train.stops && h.train.stops.length >= 2;
         results.push({
           kind: 'train',
           title: `${h.jpRouteTitle}${h.num ? ` ${h.num}号` : ''}`,
-          sub: `${h.primaryEn} · ${h.train.zh} · ${h.train.stops[0]} → ${h.train.stops[h.train.stops.length - 1]}`,
-          badge: h.train.kind === 'shinkansen' ? '添加新干线' : '添加特急',
+          sub: `${h.primaryEn} · ${h.train.zh}${hasStops ? ` · ${h.train.stops[0]} → ${h.train.stops[h.train.stops.length - 1]}` : ''}`,
+          badge: h.train.kind === 'shinkansen' ? '添加新干线' : h.train.kind === 'jr' ? '添加在来线' : '添加特急',
           action: () => this.drawer.openAddDrawer('railway', null, {
             mode: 'crossline',
             lineName: h.jpRouteTitle,
             trainName: h.jpTrainName,
-            stops: h.train.stops.slice(),
+            stops: hasStops ? h.train.stops.slice() : ['', ''],
             operator: h.train.operator,
-            category: h.train.kind === 'shinkansen' ? 'shinkansen' : 'limited_express',
+            category: h.train.kind || 'limited_express',
             avoidShinkansen: h.train.avoidShinkansen !== false
           })
         });
