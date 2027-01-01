@@ -77,8 +77,35 @@ function contentUrl(cfg, filePath = cfg.path) {
  * Pull travel-data.json from the configured private GitHub repository.
  * Returns { status: 'ok'|'empty', data?, sha? }
  */
+function cleanToken(t) {
+  return String(t || '').replace(/\s+/g, '').trim();
+}
+
+async function parseGhError(res) {
+  try {
+    const j = await res.json();
+    return j.message || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function formatGhStatusError(status, msg, cfg) {
+  if (status === 401) {
+    return `Token 无效或已过期 (401)：请确认粘贴的是完整的 github_pat_...（不要贴成令牌名称）${msg ? ` [${msg}]` : ''}`;
+  }
+  if (status === 403) {
+    return `Token 权限不足 (403)：请确认该 Token 勾选了私有仓库 ${cfg.owner}/${cfg.repo}，且 Repository permissions → Contents 已设为 Read and write${msg ? ` [${msg}]` : ''}`;
+  }
+  if (status === 422) {
+    return `分支或路径参数有误 (422)：请确认分支为 main${msg ? ` [${msg}]` : ''}`;
+  }
+  return `同步检查失败 (${status})${msg ? `：${msg}` : ''}`;
+}
+
 export async function pullFromGitHub(overrideCfg = null) {
-  const cfg = overrideCfg ? saveSyncConfig(overrideCfg) : getSyncConfig();
+  const cfg = overrideCfg ? saveSyncConfig({ ...overrideCfg, token: cleanToken(overrideCfg.token) }) : getSyncConfig();
+  cfg.token = cleanToken(cfg.token);
   if (!cfg.owner || !cfg.repo || !cfg.token) {
     throw new Error('请先填写 GitHub 用户名、私有仓库名和 Token');
   }
@@ -87,25 +114,26 @@ export async function pullFromGitHub(overrideCfg = null) {
   const res = await fetch(url, { headers: ghHeaders(cfg.token) });
 
   if (res.status === 404) {
-    // Check whether repo exists or just file doesn't exist yet
     const repoRes = await fetch(
       `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`,
       { headers: ghHeaders(cfg.token) }
     );
     if (!repoRes.ok) {
-      throw new Error('无法访问该仓库：请确认私有仓库已创建，且 Token 已授予该仓库 Contents 读写权限。');
+      const msg = await parseGhError(repoRes);
+      throw new Error(`无法访问仓库 ${cfg.owner}/${cfg.repo} (${repoRes.status})：请确认该 Token 在 Repository access 中勾选了 ${cfg.repo}${msg ? ` [${msg}]` : ''}`);
     }
     saveSyncConfig({ lastSha: null });
     return { status: 'empty' };
   }
 
-  if (res.status === 401 || res.status === 403) {
-    throw new Error('GitHub 鉴权失败：请检查 Token 是否正确、未过期，且具备 Contents 读写权限。');
+  if (res.status === 401 || res.status === 403 || res.status === 422) {
+    const msg = await parseGhError(res);
+    throw new Error(formatGhStatusError(res.status, msg, cfg));
   }
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`拉取失败 (${res.status}): ${errText.slice(0, 120)}`);
+    const msg = await parseGhError(res);
+    throw new Error(`拉取失败 (${res.status})${msg ? `：${msg}` : ''}`);
   }
 
   const json = await res.json();
@@ -126,6 +154,7 @@ export async function pullFromGitHub(overrideCfg = null) {
  */
 export async function pushToGitHub(data, { force = false } = {}) {
   const cfg = getSyncConfig();
+  cfg.token = cleanToken(cfg.token);
   if (!cfg.owner || !cfg.repo || !cfg.token) {
     throw new Error('请先配置 GitHub 私有仓库与 Token');
   }
@@ -145,7 +174,8 @@ export async function pushToGitHub(data, { force = false } = {}) {
       throw err;
     }
   } else if (checkRes.status !== 404) {
-    throw new Error(`同步检查失败 (${checkRes.status})`);
+    const msg = await parseGhError(checkRes);
+    throw new Error(formatGhStatusError(checkRes.status, msg, cfg));
   }
 
   // 2. Upload any local photos that don't yet have a ghPath
