@@ -8,6 +8,11 @@ import { store, savePhotoLocal } from './store.js';
 import { resolvePhotoUrl } from './githubSync.js';
 import { searchTrainServices } from './trainNames.js';
 import {
+  searchJapanPlacesOnline,
+  convertEnglishNameToJapanese,
+  hasJapaneseChars
+} from './placeNames.js';
+import {
   normalizeQuery,
   escapeHtml,
   haversineKm,
@@ -897,8 +902,14 @@ export class DrawerController {
     host.innerHTML = `
       <form id="poi-form" class="form-stack">
         <div class="form-group">
-          <label>${labelMap[poiType]}名称</label>
-          <input id="poi-name" type="text" class="text-input" placeholder="${poiType === 'hotel' ? '如：强罗花坛 / 东京安缦' : poiType === 'restaurant' ? '如：近江町市场 もりもり寿し' : '如：白川乡合掌村 / 伊根舟屋'}" value="${escapeHtml(editing?.name || '')}" required />
+          <div class="row-between">
+            <label>${labelMap[poiType]}名称（支持输入英文一键转日文并定位）</label>
+          </div>
+          <div class="row-between" style="gap:6px">
+            <input id="poi-name" type="text" class="text-input" placeholder="${poiType === 'hotel' ? '如：Gora Kadan / Park Hyatt Kyoto / 强罗花坛' : poiType === 'restaurant' ? '如：Ichiran Shibuya / 近江町市场 もりもり寿し' : '如：Shirakawa-go / Kiyomizu-dera / 白川乡'}" value="${escapeHtml(editing?.name || preset?.name || '')}" required />
+            <button type="button" id="btn-poi-en2jp" class="btn-xs btn-primary" style="height:36px;padding:0 11px" title="根据输入的英文或中文名自动查找官方日文名与精确位置">英→日定位</button>
+          </div>
+          <div id="poi-name-results" class="picker-list hidden"></div>
         </div>
 
         <div class="grid-2">
@@ -929,7 +940,7 @@ export class DrawerController {
           </div>
 
           <div class="row-between" style="gap:6px">
-            <input id="poi-osm-query" type="text" class="text-input" style="font-size:12px" placeholder="搜索日本地名 / 店名 (OSM)..." />
+            <input id="poi-osm-query" type="text" class="text-input" style="font-size:12px" placeholder="搜日/英/中文地名或酒店名（自动带出日文名）..." />
             <button type="button" id="btn-osm-search" class="btn-xs btn-outline" style="flex-shrink:0">搜地名</button>
           </div>
           <div id="poi-osm-results" class="picker-list hidden"></div>
@@ -1054,47 +1065,103 @@ export class DrawerController {
       toast('坐标解析成功！', 'success');
     });
 
-    // OSM Nominatim Japan search
+    // Multilingual Japan Place / Hotel Lookup (English -> Official Japanese Name + Address + GPS)
+    const nameInput = host.querySelector('#poi-name');
+    const nameResults = host.querySelector('#poi-name-results');
     const osmInput = host.querySelector('#poi-osm-query');
     const osmList = host.querySelector('#poi-osm-results');
-    const runOsmSearch = async () => {
-      const q = osmInput.value.trim();
-      if (!q) return;
-      osmList.classList.remove('hidden');
-      osmList.innerHTML = `<div class="empty-state" style="padding:8px">正在搜索日本地名...</div>`;
+
+    const runPlaceLookup = async (rawQuery, targetList, replaceName = true) => {
+      const q = String(rawQuery || '').trim();
+      if (!q) return toast('请先输入英文、中文或日文名称', 'info');
+      targetList.classList.remove('hidden');
+      targetList.innerHTML = `<div class="empty-state" style="padding:8px">正在查找对应的日本地名与位置...</div>`;
+
+      const offlineJp = !hasJapaneseChars(q) ? convertEnglishNameToJapanese(q) : '';
+      const hasOfflineConv = Boolean(offlineJp && offlineJp !== q && hasJapaneseChars(offlineJp));
+
       try {
-        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&limit=6&accept-language=ja,zh-CN,en&q=${encodeURIComponent(q)}`;
-        const res = await fetch(url);
-        const items = await res.json();
-        if (!items.length) {
-          osmList.innerHTML = `<div class="empty-state" style="padding:8px">未搜到结果，可尝试输入日文原名、粘贴 Google Maps 链接或直接在地图点选。</div>`;
+        const items = await searchJapanPlacesOnline(q, 6);
+        const cards = [];
+
+        items.forEach((it, idx) => {
+          const subParts = [it.enName && it.enName !== it.jpName ? it.enName : '', it.jpAddress].filter(Boolean);
+          cards.push(`
+            <div class="picker-item" data-pidx="${idx}">
+              <div style="display:flex;flex-direction:column;min-width:0">
+                <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(it.jpName)}${it.zhName && it.zhName !== it.jpName ? ` <small style="color:var(--ink-muted)">(${escapeHtml(it.zhName)})</small>` : ''}</span>
+                <span style="font-size:11px;color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(subParts.join(' · '))}</span>
+              </div>
+              <span class="sr-badge">采用日文+定位</span>
+            </div>`);
+        });
+
+        if (hasOfflineConv) {
+          cards.push(`
+            <div class="picker-item" data-offline="1">
+              <div style="display:flex;flex-direction:column;min-width:0">
+                <span style="font-weight:600">${escapeHtml(offlineJp)}</span>
+                <span style="font-size:11px;color:var(--ink-muted)">仅转换品牌/地名为日文（保留当前定位方式）</span>
+              </div>
+              <span class="sr-badge">仅转日文名</span>
+            </div>`);
+        }
+
+        if (!cards.length) {
+          targetList.innerHTML = `<div class="empty-state" style="padding:8px">未搜到匹配地点，可尝试加上城市名（如 "${escapeHtml(q)} Kyoto"）、粘贴 Google Maps 链接或在地图直接点选。</div>`;
           return;
         }
-        osmList.innerHTML = items
-          .map((it, idx) => `
-            <div class="picker-item" data-idx="${idx}">
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(it.display_name)}</span>
-            </div>`)
-          .join('');
-        osmList.querySelectorAll('.picker-item').forEach((el) => {
+
+        targetList.innerHTML = cards.join('');
+        targetList.querySelectorAll('.picker-item').forEach((el) => {
           el.addEventListener('click', () => {
-            const it = items[parseInt(el.dataset.idx, 10)];
-            setCoords(parseFloat(it.lon), parseFloat(it.lat), true);
-            if (!host.querySelector('#poi-address').value) {
-              host.querySelector('#poi-address').value = it.display_name.split(',').slice(0, 3).join(' ');
+            if (el.dataset.offline === '1') {
+              nameInput.value = offlineJp;
+              targetList.classList.add('hidden');
+              toast(`已转为日文名：${offlineJp}`, 'success', 2000);
+              return;
             }
-            if (!host.querySelector('#poi-name').value) {
-              host.querySelector('#poi-name').value = it.name || q;
+            const it = items[parseInt(el.dataset.pidx, 10)];
+            if (!it) return;
+            setCoords(it.lng, it.lat, true);
+            if (replaceName || !nameInput.value.trim() || !hasJapaneseChars(nameInput.value)) {
+              nameInput.value = it.jpName;
             }
-            osmList.classList.add('hidden');
+            if (it.jpAddress) {
+              host.querySelector('#poi-address').value = it.jpAddress;
+            }
+            targetList.classList.add('hidden');
+            toast(`已匹配：${it.jpName}`, 'success', 2200);
           });
         });
       } catch (err) {
-        osmList.innerHTML = `<div class="empty-state" style="padding:8px">搜索请求失败，请改用坐标粘贴或地图点选。</div>`;
+        if (hasOfflineConv) {
+          targetList.innerHTML = `
+            <div class="picker-item" data-offline="1">
+              <div style="display:flex;flex-direction:column;min-width:0">
+                <span style="font-weight:600">${escapeHtml(offlineJp)}</span>
+                <span style="font-size:11px;color:var(--ink-muted)">在线搜索暂不可用，可先一键转为日文名</span>
+              </div>
+              <span class="sr-badge">仅转日文名</span>
+            </div>`;
+          targetList.querySelector('[data-offline="1"]').addEventListener('click', () => {
+            nameInput.value = offlineJp;
+            targetList.classList.add('hidden');
+          });
+        } else {
+          targetList.innerHTML = `<div class="empty-state" style="padding:8px">在线搜索暂时失败，请改用 Google Maps 链接解析或地图点选。</div>`;
+        }
       }
     };
-    host.querySelector('#btn-osm-search').addEventListener('click', runOsmSearch);
-    osmInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runOsmSearch(); } });
+
+    host.querySelector('#btn-poi-en2jp').addEventListener('click', () => runPlaceLookup(nameInput.value, nameResults, true));
+    host.querySelector('#btn-osm-search').addEventListener('click', () => runPlaceLookup(osmInput.value, osmList, false));
+    osmInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runPlaceLookup(osmInput.value, osmList, false);
+      }
+    });
 
     // Photos rendering & WebP compression
     const photoGrid = host.querySelector('#poi-photo-grid');

@@ -7,6 +7,7 @@ import { RailEngine } from './railEngine.js';
 import { JapanMapEngine } from './mapEngine.js';
 import { DrawerController } from './drawer.js';
 import { searchTrainServices } from './trainNames.js';
+import { expandSearchTerms, searchJapanPlacesOnline } from './placeNames.js';
 import {
   getSyncConfig,
   saveSyncConfig,
@@ -289,11 +290,14 @@ class TabiLogApp {
       clearBtn.classList.toggle('hidden', !raw);
       if (!raw) return close();
       const q = normalizeQuery(raw);
+      const terms = expandSearchTerms(raw);
       const results = [];
 
       // 1. Saved POIs
       for (const p of store.data.pois) {
-        if (normalizeQuery(p.name).includes(q) || normalizeQuery(p.address).includes(q)) {
+        const pn = normalizeQuery(p.name);
+        const pa = normalizeQuery(p.address);
+        if (terms.some((t) => pn.includes(t) || pa.includes(t))) {
           results.push({
             kind: 'poi',
             title: p.name,
@@ -307,10 +311,12 @@ class TabiLogApp {
         }
       }
 
-      // 2. 1,906 Municipalities
+      // 2. 1,906 Municipalities (supports English/Romaji, Chinese, and Japanese!)
       let muniCount = 0;
       for (const info of this.mapEngine.muniIndex.values()) {
-        if (normalizeQuery(info.fullName).includes(q) || normalizeQuery(info.shortName).includes(q)) {
+        const fullNorm = normalizeQuery(info.fullName);
+        const shortNorm = normalizeQuery(info.shortName);
+        if (terms.some((t) => fullNorm.includes(t) || shortNorm.includes(t))) {
           results.push({
             kind: 'muni',
             title: `${info.pref} · ${info.shortName}`,
@@ -378,27 +384,52 @@ class TabiLogApp {
         }
       }
 
-      if (!results.length) {
-        dropdown.innerHTML = `<div class="empty-state" style="padding:14px">未找到「${escapeHtml(raw)}」相关结果</div>`;
-      } else {
-        dropdown.innerHTML = results
-          .slice(0, 14)
-          .map((r, i) => `
-            <div class="search-result-item" data-idx="${i}">
-              <div class="sr-left">
-                <span class="sr-title">${escapeHtml(r.title)}</span>
-                <span class="sr-sub">${escapeHtml(r.sub)}</span>
-              </div>
-              <span class="sr-badge">${escapeHtml(r.badge)}</span>
-            </div>`)
-          .join('');
-        dropdown.querySelectorAll('.search-result-item').forEach((el) => {
-          el.addEventListener('click', () => {
-            results[parseInt(el.dataset.idx, 10)].action();
-            close();
-          });
+      // 5. Online English -> Japanese Hotel / Restaurant / Landmark Lookup action
+      results.push({
+        kind: 'online',
+        title: `在线查找「${raw}」的日文名与精确位置`,
+        sub: '支持英文酒店名、餐馆或景点（如 Gora Kadan / Park Hyatt Kyoto / Kiyomizu-dera）',
+        badge: '英→日查找',
+        action: async () => {
+          toast(`正在查找「${raw}」的日文原名与位置...`, 'info', 2000);
+          try {
+            const hits = await searchJapanPlacesOnline(raw, 4);
+            if (!hits.length) {
+              toast(`未找到「${raw}」，可在添加面板尝试加上城市名或粘贴 Google Maps 坐标`, 'error', 3600);
+              return;
+            }
+            const top = hits[0];
+            this.mapEngine.flyTo(top.lng, top.lat, 14);
+            this.drawer.openAddDrawer('hotel', null, {
+              name: top.jpName,
+              lng: top.lng,
+              lat: top.lat,
+              address: top.jpAddress
+            });
+            toast(`已定位并转为日文名：${top.jpName}`, 'success', 2800);
+          } catch (err) {
+            toast('在线地名查询失败，请稍后重试', 'error');
+          }
+        }
+      });
+
+      dropdown.innerHTML = results
+        .slice(0, 15)
+        .map((r, i) => `
+          <div class="search-result-item" data-idx="${i}">
+            <div class="sr-left">
+              <span class="sr-title">${escapeHtml(r.title)}</span>
+              <span class="sr-sub">${escapeHtml(r.sub)}</span>
+            </div>
+            <span class="sr-badge">${escapeHtml(r.badge)}</span>
+          </div>`)
+        .join('');
+      dropdown.querySelectorAll('.search-result-item').forEach((el) => {
+        el.addEventListener('click', () => {
+          results[parseInt(el.dataset.idx, 10)].action();
+          close();
         });
-      }
+      });
       dropdown.classList.remove('hidden');
     });
 

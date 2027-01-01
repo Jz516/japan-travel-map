@@ -6,6 +6,7 @@
  */
 
 import { haversineKm, polylineKm, normalizeQuery } from './utils.js';
+import { expandSearchTerms } from './placeNames.js';
 
 export const LIMITED_EXPRESS_PRESETS = [
   { name: '特急 踊り子 / サフィール踊り子', stops: ['東京', '伊豆急下田'], operator: 'JR東日本・伊豆急行', avoidShinkansen: true },
@@ -143,21 +144,21 @@ export class RailEngine {
   }
 
   /**
-   * Search railway lines by Chinese/Japanese line name, operator, or station name.
+   * Search railway lines by English/Romaji, Chinese, or Japanese line name, operator, or station name.
    */
   searchLines(query, limit = 25) {
-    const q = normalizeQuery(query);
-    if (!q) return this.catalog.slice(0, limit);
+    const terms = expandSearchTerms(query);
+    if (!terms.length) return this.catalog.slice(0, limit);
 
     const exact = [];
     const opMatch = [];
     const stMatch = [];
     for (const item of this.searchIndex) {
-      if (item.normName.includes(q)) {
+      if (terms.some((q) => item.normName.includes(q))) {
         exact.push(item.line);
-      } else if (item.normOp.includes(q)) {
+      } else if (terms.some((q) => item.normOp.includes(q))) {
         opMatch.push(item.line);
-      } else if (item.normStations.includes(q)) {
+      } else if (terms.some((q) => item.normStations.includes(q))) {
         stMatch.push(item.line);
       }
     }
@@ -165,18 +166,18 @@ export class RailEngine {
   }
 
   /**
-   * Search all ~9,000 Japanese railway stations (Chinese/Japanese) for cross-line routing.
+   * Search all ~9,000 Japanese railway stations (English/Romaji, Chinese, or Japanese) for cross-line routing.
    */
   searchStations(query, limit = 24) {
-    const q = normalizeQuery(query);
-    if (!q) return this.stationIndex.slice(0, limit);
+    const terms = expandSearchTerms(query);
+    if (!terms.length) return this.stationIndex.slice(0, limit);
     const exact = [];
     const starts = [];
     const contains = [];
     for (const st of this.stationIndex) {
-      if (st.norm === q) exact.push(st);
-      else if (st.norm.startsWith(q)) starts.push(st);
-      else if (st.norm.includes(q)) contains.push(st);
+      if (terms.some((q) => st.norm === q)) exact.push(st);
+      else if (terms.some((q) => st.norm.startsWith(q))) starts.push(st);
+      else if (terms.some((q) => st.norm.includes(q))) contains.push(st);
     }
     return [...exact, ...starts, ...contains].slice(0, limit);
   }
