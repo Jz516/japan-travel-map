@@ -493,15 +493,22 @@ class TabiLogApp {
 
     if (cat === 'all' || cat === 'railway') {
       for (const r of data.railways.filter(matchTrip)) {
-        const sub = r.fullLine ? '全线' : r.customCoords?.length ? '自定义' : `${r.fromStation} → ${r.toStation}`;
+        const sub = r.stops?.length >= 2
+          ? r.stops.join(' → ')
+          : r.fullLine
+            ? '全线'
+            : r.customCoords?.length
+              ? '自定义'
+              : `${r.fromStation} → ${r.toStation}`;
+        const isLE = r.category === 'limited_express';
         rows.push({
           title: r.lineName,
           sub: `${sub} · ${r.km || 0} km`,
-          badge: '铁路',
-          badgeBg: 'rgba(29,78,216,0.10)',
-          badgeColor: '#1D4ED8',
+          badge: isLE ? '特急' : '铁路',
+          badgeBg: isLE ? 'rgba(180,83,9,0.11)' : 'rgba(29,78,216,0.10)',
+          badgeColor: isLE ? '#B45309' : '#1D4ED8',
           date: r.date || '',
-          searchText: `${r.lineName} ${r.fromStation || ''} ${r.toStation || ''} ${r.notes || ''}`,
+          searchText: `${r.lineName} ${r.fromStation || ''} ${r.toStation || ''} ${(r.traversedLines || []).join(' ')} ${r.notes || ''}`,
           onClick: () => {
             const g = this.railEngine.resolveRailwayGeometry(r);
             if (g) {

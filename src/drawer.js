@@ -6,6 +6,7 @@
 
 import { store, savePhotoLocal } from './store.js';
 import { resolvePhotoUrl } from './githubSync.js';
+import { LIMITED_EXPRESS_PRESETS } from './railEngine.js';
 import {
   normalizeQuery,
   escapeHtml,
@@ -33,6 +34,7 @@ const LEVEL_META = {
 
 const RAIL_CAT_LABEL = {
   shinkansen: '新干线',
+  limited_express: '特急 / 跨线联运',
   jr: 'JR 在来线',
   metro: '地铁 / 路面电车',
   private: '私铁 / 地方铁道',
@@ -138,24 +140,38 @@ export class DrawerController {
     renderTab(activeTab);
   }
 
-  // --- Tab 1: Railway Form ---
+  // --- Tab 1: Railway Form (Single-Line / Cross-Line Limited Express / Manual) ---
   _renderRailwayForm(host, editing = null, preset = null) {
-    let mode = editing?.customCoords?.length ? 'manual' : 'official';
+    let mode = editing?.customCoords?.length
+      ? 'manual'
+      : editing?.mode === 'crossline' || (!editing?.lineId && editing?.stops?.length >= 2)
+        ? 'crossline'
+        : preset?.mode === 'crossline'
+          ? 'crossline'
+          : 'official';
+
     let selectedLine = editing?.lineId
       ? this.railEngine.getLine(editing.lineId)
       : preset?.lineId
         ? this.railEngine.getLine(preset.lineId)
         : null;
     let manualCoords = editing?.customCoords ? editing.customCoords.map((p) => p.slice()) : [];
+    let crossStops = editing?.stops?.length >= 2
+      ? editing.stops.slice()
+      : ['', ''];
+    let crossAvoidShinkansen = editing?.avoidShinkansen !== false;
+    let crossTraversedLines = editing?.traversedLines || [];
     let resolvedKm = editing?.km || 0;
 
     host.innerHTML = `
       <form id="rail-form" class="form-stack">
-        <div class="basemap-switcher" style="grid-template-columns: 1fr 1fr;">
-          <button type="button" class="seg-btn ${mode === 'official' ? 'active' : ''}" data-rmode="official">官方 596 条铁路线</button>
-          <button type="button" class="seg-btn ${mode === 'manual' ? 'active' : ''}" data-rmode="manual">手动沿图描点</button>
+        <div class="basemap-switcher" style="grid-template-columns: 1fr 1fr 1fr;">
+          <button type="button" class="seg-btn ${mode === 'official' ? 'active' : ''}" data-rmode="official">单条线路</button>
+          <button type="button" class="seg-btn ${mode === 'crossline' ? 'active' : ''}" data-rmode="crossline">跨线特急</button>
+          <button type="button" class="seg-btn ${mode === 'manual' ? 'active' : ''}" data-rmode="manual">手动描点</button>
         </div>
 
+        <!-- Mode A: Single Official Line -->
         <div id="rail-official-section" class="form-stack ${mode === 'official' ? '' : 'hidden'}">
           <div class="form-group">
             <label>搜索铁路线（支持中文/日文/车站名）</label>
@@ -181,10 +197,41 @@ export class DrawerController {
           </div>
         </div>
 
+        <!-- Mode B: Cross-Line Limited Express / Multi-Line Through Service -->
+        <div id="rail-crossline-section" class="form-stack ${mode === 'crossline' ? '' : 'hidden'}">
+          <div class="form-group">
+            <label>热门特急一键模板（选填，也可直接在下方自由选站）</label>
+            <select id="rail-le-preset" class="select-input">
+              <option value="">— 选择经典日本跨线特急快速填充 —</option>
+              ${LIMITED_EXPRESS_PRESETS.map((p, i) => `<option value="${i}">${escapeHtml(p.name)}（${escapeHtml(p.stops[0])} → ${escapeHtml(p.stops[p.stops.length - 1])}）</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>特急 / 路线名称</label>
+            <input id="rail-cross-name" type="text" class="text-input" placeholder="如：特急 踊り子 / 特急 ひだ / 特急 サンダーバード" value="${escapeHtml(editing?.mode === 'crossline' ? (editing.lineName || '') : '')}" />
+          </div>
+
+          <div class="locator-box">
+            <div class="row-between">
+              <label style="font-size:12px;font-weight:600;color:var(--ink-primary)">跨线起止与经由站（支持全国约 9,000 站）</label>
+              <button type="button" id="btn-add-via" class="btn-xs btn-outline">+ 经由站</button>
+            </div>
+            <div id="cross-stops-host" class="form-stack" style="gap:7px"></div>
+            <div class="helper-text">自动跨越各地方本线与直通私铁（如 JR + 伊豆急行 / 富士急行）。若两地有海线/山线分支，可添加 1 个经由站精确锁定走向。</div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+            <input id="rail-avoid-shinkansen" type="checkbox" ${crossAvoidShinkansen ? 'checked' : ''} />
+            <span>避开新干线（走特急 / 在来线轨道）</span>
+          </label>
+        </div>
+
+        <!-- Mode C: Manual Polyline -->
         <div id="rail-manual-section" class="form-stack ${mode === 'manual' ? '' : 'hidden'}">
           <div class="form-group">
             <label>路线名称（如：箱根空中缆车 / 宫岛渡轮 / 高速巴士）</label>
-            <input id="rail-manual-name" type="text" class="text-input" placeholder="输入路线名称" value="${escapeHtml(editing?.lineName || '')}" />
+            <input id="rail-manual-name" type="text" class="text-input" placeholder="输入路线名称" value="${escapeHtml(editing?.customCoords?.length ? (editing.lineName || '') : '')}" />
           </div>
           <div class="locator-box">
             <div class="helper-text">在地图上依次点击途径节点绘制线路，已添加 <strong id="manual-pt-count" class="mono">${manualCoords.length}</strong> 个点。</div>
@@ -199,12 +246,13 @@ export class DrawerController {
         <div id="rail-preview-card" class="route-preview-card hidden">
           <div class="route-preview-title" id="rail-preview-title"></div>
           <div class="route-preview-meta mono" id="rail-preview-meta"></div>
+          <div class="route-preview-sub" id="rail-preview-sub"></div>
         </div>
 
         <div class="grid-2">
           <div class="form-group">
-            <label>列车/车次（选填）</label>
-            <input id="rail-train-name" type="text" class="text-input" placeholder="如：のぞみ 24号" value="${escapeHtml(editing?.trainName || '')}" />
+            <label>车次 / 编组（选填）</label>
+            <input id="rail-train-name" type="text" class="text-input" placeholder="如：ひだ 5号 / のぞみ 24号" value="${escapeHtml(editing?.trainName || '')}" />
           </div>
           <div class="form-group">
             <label>乘坐日期</label>
@@ -219,7 +267,7 @@ export class DrawerController {
 
         <div class="form-group">
           <label>乘车笔记</label>
-          <textarea id="rail-notes" class="textarea-input" placeholder="窗外风景、座位推荐、便当记录...">${escapeHtml(editing?.notes || '')}</textarea>
+          <textarea id="rail-notes" class="textarea-input" placeholder="窗外风景、座位推荐、车站便当记录...">${escapeHtml(editing?.notes || '')}</textarea>
         </div>
 
         <div class="row-between">
@@ -239,8 +287,14 @@ export class DrawerController {
     const previewCard = host.querySelector('#rail-preview-card');
     const previewTitle = host.querySelector('#rail-preview-title');
     const previewMeta = host.querySelector('#rail-preview-meta');
+    const previewSub = host.querySelector('#rail-preview-sub');
+    const crossStopsHost = host.querySelector('#cross-stops-host');
+    const avoidShinkansenChk = host.querySelector('#rail-avoid-shinkansen');
+    const crossNameInput = host.querySelector('#rail-cross-name');
+    const presetSelect = host.querySelector('#rail-le-preset');
 
     const updatePreview = (fit = false) => {
+      previewSub.textContent = '';
       if (mode === 'manual') {
         host.querySelector('#manual-pt-count').textContent = String(manualCoords.length);
         this.mapEngine.setManualPoints(manualCoords);
@@ -251,6 +305,36 @@ export class DrawerController {
           previewMeta.textContent = `${manualCoords.length} 个节点 · 约 ${resolvedKm} km`;
         } else {
           previewCard.classList.add('hidden');
+        }
+        return;
+      }
+
+      if (mode === 'crossline') {
+        const clean = crossStops.map((s) => s.trim()).filter(Boolean);
+        if (clean.length < 2) {
+          previewCard.classList.add('hidden');
+          this.mapEngine.setPreviewGeometry(null);
+          return;
+        }
+        const res = this.railEngine.resolveCrossLineRoute(clean, avoidShinkansenChk.checked);
+        if (!res) {
+          previewCard.classList.remove('hidden');
+          previewTitle.textContent = '暂未找到连通铁轨路径';
+          previewMeta.textContent = '请确认所选车站名来自下方候选列表，或取消勾选「避开新干线」重试';
+          this.mapEngine.setPreviewGeometry(null);
+          return;
+        }
+        resolvedKm = res.km;
+        crossTraversedLines = res.traversedLines || [];
+        this.mapEngine.setPreviewGeometry(res.geometry);
+        previewCard.classList.remove('hidden');
+        const label = crossNameInput.value.trim() || `${clean[0]} → ${clean[clean.length - 1]}`;
+        previewTitle.textContent = `${label} · ${clean.join(' → ')}`;
+        previewMeta.textContent = `真实跨线轨道约 ${res.km} km · 跨越 ${crossTraversedLines.length} 条线路`;
+        previewSub.textContent = `途径：${crossTraversedLines.join(' → ')}`;
+        if (fit) {
+          const bbox = this.mapEngine._computeFeatureBbox(res.geometry);
+          if (bbox) this.mapEngine.fitBounds(bbox);
         }
         return;
       }
@@ -283,6 +367,94 @@ export class DrawerController {
       }
     };
 
+    // --- Cross-Line Stops Builder ---
+    const renderCrossStops = () => {
+      crossStopsHost.innerHTML = '';
+      crossStops.forEach((val, idx) => {
+        const isFirst = idx === 0;
+        const isLast = idx === crossStops.length - 1;
+        const roleLabel = isFirst ? '起点站' : isLast ? '终点站' : `经由 ${idx}`;
+        const wrap = document.createElement('div');
+        wrap.className = 'cross-stop-row';
+        wrap.innerHTML = `
+          <div class="row-between" style="gap:6px">
+            <span class="sr-badge" style="min-width:52px;text-align:center">${roleLabel}</span>
+            <input type="text" class="text-input cross-stop-input" style="font-size:12.5px;padding:6px 9px" placeholder="搜车站名（中/日文，如 东京/大阪/由布院）" value="${escapeHtml(val)}" />
+            ${(!isFirst && !isLast) ? `<button type="button" class="icon-btn btn-rm-stop" style="width:26px;height:26px;font-size:15px" title="移除经由站">&times;</button>` : ''}
+          </div>
+          <div class="picker-list hidden cross-stop-list" style="margin-top:4px;max-height:140px"></div>
+        `;
+        const inp = wrap.querySelector('.cross-stop-input');
+        const list = wrap.querySelector('.cross-stop-list');
+
+        const showCandidates = () => {
+          const matches = this.railEngine.searchStations(inp.value, 18);
+          list.classList.remove('hidden');
+          list.innerHTML = matches.length
+            ? matches.map((st) => `
+                <div class="picker-item" data-st="${escapeHtml(st.name)}">
+                  <span><strong>${escapeHtml(st.name)}</strong></span>
+                  <span class="sr-badge" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(st.lines.slice(0, 2).join(' / '))}</span>
+                </div>`).join('')
+            : `<div class="empty-state" style="padding:8px">未找到匹配车站</div>`;
+          list.querySelectorAll('.picker-item').forEach((item) => {
+            item.addEventListener('click', () => {
+              crossStops[idx] = item.dataset.st;
+              inp.value = item.dataset.st;
+              list.classList.add('hidden');
+              updatePreview(true);
+            });
+          });
+        };
+
+        inp.addEventListener('focus', showCandidates);
+        inp.addEventListener('input', () => {
+          crossStops[idx] = inp.value;
+          showCandidates();
+        });
+        inp.addEventListener('blur', () => {
+          setTimeout(() => list.classList.add('hidden'), 160);
+        });
+
+        wrap.querySelector('.btn-rm-stop')?.addEventListener('click', () => {
+          crossStops.splice(idx, 1);
+          renderCrossStops();
+          updatePreview(true);
+        });
+
+        crossStopsHost.appendChild(wrap);
+      });
+    };
+
+    host.querySelector('#btn-add-via').addEventListener('click', () => {
+      if (crossStops.length >= 7) return toast('最多支持添加 5 个经由站', 'info');
+      crossStops.splice(crossStops.length - 1, 0, '');
+      renderCrossStops();
+    });
+
+    presetSelect.addEventListener('change', () => {
+      const idx = presetSelect.value;
+      if (idx === '') return;
+      const p = LIMITED_EXPRESS_PRESETS[parseInt(idx, 10)];
+      if (!p) return;
+      crossNameInput.value = p.name;
+      crossStops = p.stops.slice();
+      avoidShinkansenChk.checked = p.avoidShinkansen !== false;
+      renderCrossStops();
+      updatePreview(true);
+    });
+
+    avoidShinkansenChk.addEventListener('change', () => updatePreview(true));
+    crossNameInput.addEventListener('input', () => {
+      if (mode === 'crossline' && !previewCard.classList.contains('hidden')) {
+        const clean = crossStops.map((s) => s.trim()).filter(Boolean);
+        if (clean.length >= 2) {
+          previewTitle.textContent = `${crossNameInput.value.trim() || `${clean[0]} → ${clean[clean.length - 1]}`} · ${clean.join(' → ')}`;
+        }
+      }
+    });
+
+    // --- Single-Line Pickers ---
     const populateStations = (line, initFrom, initTo) => {
       stationBox.classList.remove('hidden');
       const opts = line.s.map((st) => `<option value="${escapeHtml(st[0])}">${escapeHtml(st[0])}</option>`).join('');
@@ -340,8 +512,9 @@ export class DrawerController {
         mode = btn.dataset.rmode;
         host.querySelectorAll('[data-rmode]').forEach((b) => b.classList.toggle('active', b.dataset.rmode === mode));
         host.querySelector('#rail-official-section').classList.toggle('hidden', mode !== 'official');
+        host.querySelector('#rail-crossline-section').classList.toggle('hidden', mode !== 'crossline');
         host.querySelector('#rail-manual-section').classList.toggle('hidden', mode !== 'manual');
-        if (mode === 'official') this.mapEngine.stopManualDraw();
+        if (mode !== 'manual') this.mapEngine.stopManualDraw();
         updatePreview(false);
       });
     });
@@ -366,8 +539,11 @@ export class DrawerController {
     host.querySelector('#btn-rail-cancel').addEventListener('click', () => this.close());
 
     renderLineList(selectedLine?.n || '');
-    if (selectedLine) {
+    renderCrossStops();
+    if (mode === 'official' && selectedLine) {
       populateStations(selectedLine, editing?.fromStation, editing?.toStation);
+    } else if (mode === 'crossline' && crossStops.filter(Boolean).length >= 2) {
+      updatePreview(true);
     } else if (mode === 'manual' && manualCoords.length) {
       updatePreview(false);
     }
@@ -380,12 +556,39 @@ export class DrawerController {
         if (manualCoords.length < 2) return toast('请至少在地图上点选 2 个节点', 'error');
         store.upsertRailway({
           id: editing?.id,
+          mode: 'manual',
           lineId: null,
           lineName: name,
           operator: '自定义交通',
           category: 'custom',
           customCoords: manualCoords,
           km: Number(polylineKm(manualCoords).toFixed(1)),
+          trainName: host.querySelector('#rail-train-name').value.trim(),
+          date: host.querySelector('#rail-date').value,
+          tripId: host.querySelector('#rail-trip').value,
+          notes: host.querySelector('#rail-notes').value.trim()
+        });
+      } else if (mode === 'crossline') {
+        const cleanStops = crossStops.map((s) => s.trim()).filter(Boolean);
+        if (cleanStops.length < 2) return toast('请先选择起点站和终点站', 'error');
+        const avoidS = avoidShinkansenChk.checked;
+        const res = this.railEngine.resolveCrossLineRoute(cleanStops, avoidS);
+        if (!res) return toast('无法在所选车站间匹配连通轨道，请检查站名是否选自候选列表', 'error');
+        const displayName = crossNameInput.value.trim() || `特急 ${cleanStops[0]} → ${cleanStops[cleanStops.length - 1]}`;
+        const presetObj = presetSelect.value !== '' ? LIMITED_EXPRESS_PRESETS[parseInt(presetSelect.value, 10)] : null;
+        store.upsertRailway({
+          id: editing?.id,
+          mode: 'crossline',
+          lineId: null,
+          lineName: displayName,
+          operator: presetObj?.operator || editing?.operator || `跨线联运 (${res.traversedLines.length} 线)`,
+          category: 'limited_express',
+          stops: cleanStops,
+          fromStation: cleanStops[0],
+          toStation: cleanStops[cleanStops.length - 1],
+          avoidShinkansen: avoidS,
+          traversedLines: res.traversedLines,
+          km: res.km,
           trainName: host.querySelector('#rail-train-name').value.trim(),
           date: host.querySelector('#rail-date').value,
           tripId: host.querySelector('#rail-trip').value,
@@ -405,6 +608,7 @@ export class DrawerController {
         });
         store.upsertRailway({
           id: editing?.id,
+          mode: 'official',
           lineId: selectedLine.id,
           lineName: selectedLine.n,
           operator: selectedLine.o,
@@ -978,9 +1182,18 @@ export class DrawerController {
 
     const segText = r.customCoords?.length
       ? '自定义手绘路线'
-      : r.fullLine
-        ? `全线 (${r.fromStation || ''} ↔ ${r.toStation || ''})`
-        : `${r.fromStation} → ${r.toStation}`;
+      : r.stops?.length >= 2
+        ? r.stops.join(' → ')
+        : r.fullLine
+          ? `全线 (${r.fromStation || ''} ↔ ${r.toStation || ''})`
+          : `${r.fromStation} → ${r.toStation}`;
+
+    const traversedHtml = Array.isArray(r.traversedLines) && r.traversedLines.length
+      ? `<div class="detail-kv" style="grid-column:1 / -1">
+           <div class="detail-k">跨线途径线路</div>
+           <div class="detail-v" style="font-size:12px;line-height:1.5">${escapeHtml(r.traversedLines.join(' → '))}</div>
+         </div>`
+      : '';
 
     this.bodyEl.innerHTML = `
       <div class="detail-hero">
@@ -1009,6 +1222,7 @@ export class DrawerController {
           <div class="detail-k">所属行程</div>
           <div class="detail-v">${escapeHtml(this._tripName(r.tripId))}</div>
         </div>
+        ${traversedHtml}
       </div>
 
       ${r.notes ? `<div class="detail-notes">${escapeHtml(r.notes)}</div>` : ''}

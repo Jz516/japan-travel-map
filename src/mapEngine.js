@@ -287,8 +287,8 @@ export class JapanMapEngine {
         'line-opacity': 0.92,
         'line-width': [
           'interpolate', ['linear'], ['zoom'],
-          4, ['match', ['get', 'category'], 'shinkansen', 5.2, 4.2],
-          10, ['match', ['get', 'category'], 'shinkansen', 7.4, 5.8]
+          4, ['match', ['get', 'category'], 'shinkansen', 5.2, 'limited_express', 4.8, 4.2],
+          10, ['match', ['get', 'category'], 'shinkansen', 7.4, 'limited_express', 6.8, 5.8]
         ]
       }
     });
@@ -304,6 +304,7 @@ export class JapanMapEngine {
           [
             'match', ['get', 'category'],
             'shinkansen', '#1D4ED8',
+            'limited_express', '#B45309',
             'jr', '#059669',
             'metro', '#D97706',
             'custom', '#7C3AED',
@@ -312,8 +313,8 @@ export class JapanMapEngine {
         ],
         'line-width': [
           'interpolate', ['linear'], ['zoom'],
-          4, ['match', ['get', 'category'], 'shinkansen', 3.0, 2.3],
-          10, ['match', ['get', 'category'], 'shinkansen', 4.6, 3.5]
+          4, ['match', ['get', 'category'], 'shinkansen', 3.0, 'limited_express', 2.8, 2.3],
+          10, ['match', ['get', 'category'], 'shinkansen', 4.6, 'limited_express', 4.2, 3.5]
         ]
       }
     });

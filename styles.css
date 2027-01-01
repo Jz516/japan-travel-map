@@ -806,6 +806,7 @@ html, body {
   border-radius: 99px;
 }
 .lg-shinkansen { background: #1D4ED8; }
+.lg-le { background: #B45309; }
 .lg-jr { background: #059669; }
 .lg-private { background: #D9483B; }
 
@@ -1198,6 +1199,13 @@ html, body {
 .route-preview-meta {
   font-size: 11.5px;
   color: var(--ink-secondary);
+}
+
+.route-preview-sub {
+  font-size: 11px;
+  color: var(--accent-matcha);
+  line-height: 1.45;
+  margin-top: 2px;
 }
 
 /* Detail Inspector */
